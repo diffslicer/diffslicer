@@ -1,3 +1,4 @@
+ #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")] // hide console window on Windows in release 
 //! `rediff-desktop` — the GPUI desktop front-end for rediff.
 //!
 //! argv is parsed here, before GPUI takes over (GPUI never touches it):
