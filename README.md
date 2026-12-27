@@ -1,4 +1,4 @@
-# Rediff
+# Diffslicer
 
 This project's sole purpose is to simplify human reviews by spliting huge requests
 into smaller reviewable chunks.
@@ -6,7 +6,7 @@ into smaller reviewable chunks.
 Here's the core loop for using it:
 
 1. make\generate changes
-2. Open rediff on a particular branch or on staged changes
+2. Open diffslicer on a particular branch or on staged changes
 3. Review and make comments
 4. Click "Copy comments" button and paste them to your LLM.
 5. Repeat from step 1
@@ -34,14 +34,14 @@ We use LSP before and after the split. The main algorithm is as follows:
 
 ### Library usage
 
-Currently it's not possible, however the split functionality is available as a library at [crates/rediff-core](./crates/rediff-core/)
+Currently it's not possible, however the split functionality is available as a library at [crates/diffslicer-core](./crates/diffslicer-core/)
 
 
 ## Installation
 
 You can see all availalbe artifacts at releases page:
 
-https://github.com/s3rius/rediff/releases/latest
+https://github.com/s3rius/diffslicer/releases/latest
 
 Available artifacts:
 
@@ -55,27 +55,27 @@ Available artifacts:
 ### AUR
 
 ```bash
-paru -S rediff-desktop
+paru -S diffslicer-desktop
 # Or if you want to use latest versions
-paru -S rediff-desktop-git
+paru -S diffslicer-desktop-git
 ```
 
 ### Scoop (windows)
 
 ```
-scoop bucket add https://github.com/s3rius/scoop-rediff.git
-scoop install rediff
+scoop bucket add https://github.com/s3rius/scoop-diffslicer.git
+scoop install diffslicer
 ```
 
 ### Homebrew (macos)
 
 ```bash
-brew tap s3rius/rediff
-brew install --cask s3rius/rediff/rediff
+brew tap s3rius/diffslicer
+brew install --cask s3rius/diffslicer/diffslicer
 ```
 
 The first launch might be blocked because of missing signature. To fix that you need to run:
 
 ```bash
-xattr -d com.apple.quarantine /Applications/rediff-desktop.app
+xattr -d com.apple.quarantine /Applications/diffslicer-desktop.app
 ```

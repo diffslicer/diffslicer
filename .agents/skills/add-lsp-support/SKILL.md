@@ -1,11 +1,11 @@
 ---
 name: Add LSP Support
-description: How to add or rework a language-server (LSP) adapter in rediff — use when asked to add LSP/language-server support for a language, or when changing an adapter under crates/rediff-core/src/lsp/servers/.
+description: How to add or rework a language-server (LSP) adapter in diffslicer — use when asked to add LSP/language-server support for a language, or when changing an adapter under crates/diffslicer-core/src/lsp/servers/.
 ---
 
 # Adding LSP support
 
-rediff reviews through a **review tree** — a temporary worktree materialized
+diffslicer reviews through a **review tree** — a temporary worktree materialized
 from the user's **checkout**. The checkout holds what the review tree lacks:
 virtualenvs, warmed build artifacts, dependency caches. Anything a server
 needs to resolve a project's dependencies (and thereby its hover docs and
@@ -13,7 +13,7 @@ definitions for them) must be pointed at the checkout, not the review tree.
 
 ## The machinery
 
-A server adapter is a unit struct in `crates/rediff-core/src/lsp/servers/`
+A server adapter is a unit struct in `crates/diffslicer-core/src/lsp/servers/`
 implementing `ServerAdapter` (`src/lsp/traits.rs`), claimed by its `[lsp.<name>]`
 config key in the client's registry (`adapter_for` in `src/lsp/client.rs`).
 Servers nobody claims get the generic treatment: the inherited environment
@@ -83,6 +83,6 @@ monorepo layout in your tests.
 Unit-test the adapter's logic against the layouts that matter: no checkout,
 a plain project at the root, a monorepo app with its own environment below
 a deep anchor, and the walk-up fallback when the anchor has none. Smoke
-tests (`crates/rediff-core/tests/lsp_smoke.rs`, `tests/vue_smoke.rs`) are
+tests (`crates/diffslicer-core/tests/lsp_smoke.rs`, `tests/vue_smoke.rs`) are
 `#[ignore]`d — they need the real server on `PATH`. Run the repo checks from
 AGENTS.md before handing off.

@@ -1,21 +1,21 @@
 ---
 name: Markdown Rendering
-description: How rediff renders Markdown — use when adding or changing anything that displays a Markdown body (comment bodies, review messages), or when touching discussion_markdown, render_body_segments, or the details split under crates/rediff-desktop/src/screens/review/.
+description: How diffslicer renders Markdown — use when adding or changing anything that displays a Markdown body (comment bodies, review messages), or when touching discussion_markdown, render_body_segments, or the details split under crates/diffslicer-desktop/src/screens/review/.
 ---
 
 # Markdown rendering
 
-Every Markdown body in rediff renders through one pipeline: gpui-kit's
+Every Markdown body in diffslicer renders through one pipeline: gpui-kit's
 `TextView`, which internally rides **markdown-rs** (the `markdown` crate)
 with `ParseOptions::gfm()` — full GitHub flavor out of the box: tables,
 strikethrough, task lists, autolinks, footnotes. The crate is already in
-the tree through gpui-base; rediff-desktop names it directly too, for the
+the tree through gpui-base; diffslicer-desktop names it directly too, for the
 details split. **Never add a second parser, and never render a Markdown
 body as plain text.**
 
 ## The machinery
 
-All of it lives in `crates/rediff-desktop/src/screens/review/`:
+All of it lives in `crates/diffslicer-desktop/src/screens/review/`:
 
 - `view.rs` — `discussion_markdown(id, text)`: the conversation's Markdown
   view. `TextView::markdown` with the discussion's extensions: GitHub alert
@@ -51,9 +51,9 @@ All of it lives in `crates/rediff-desktop/src/screens/review/`:
    `owner` namespace and the screen's `details_open` map. Ids must not
    collide across surfaces — the sheet and the diff stand visible together,
    so two bodies sharing an id would share keyed state.
-3. **GFM gaps belong to gpui-base, not to rediff.** Parsing and rendering
+3. **GFM gaps belong to gpui-base, not to diffslicer.** Parsing and rendering
    live in gpui-kit's `TextView` (gpui-base). If a GFM feature misrenders,
-   fix it there or upstream — do not build a parallel renderer in rediff.
+   fix it there or upstream — do not build a parallel renderer in diffslicer.
    `MarkdownExtensions` (`gpui_kit::component::text`) is the extension
    point for custom nodes; the alert surfaces ride it.
 4. **Emoji shortcodes stand up first.** `discussion::replace_emoji_shortcodes`

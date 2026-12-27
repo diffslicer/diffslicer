@@ -1,13 +1,13 @@
 [workspace]
 resolver = "3"
-members = ["crates/rediff-cli/", "crates/rediff-core", "crates/rediff-desktop/"]
+members = ["crates/diffslicer-cli/", "crates/diffslicer-core", "crates/diffslicer-desktop/"]
 
 [workspace.package]
 version = "0.1.0"
 edition = "2024"
 
 [workspace.dependencies]
-# async-lsp drives the language servers in rediff's own `LspProcess` (which
+# async-lsp drives the language servers in diffslicer's own `LspProcess` (which
 # replaced lsp-bridge and its unread-stderr deadlock). Pinned off default
 # features: only the tracing integration is wanted — the server-side
 # `client-monitor`/`stdio` and the `omni-trait` mega-traits are unused.

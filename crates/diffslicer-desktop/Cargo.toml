@@ -1,0 +1,99 @@
+[package]
+name = "diffslicer-desktop"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[build-dependencies]
+# Embeds icon/version/manifest into the Windows exe; a no-op elsewhere.
+embed-resource = "3.0"
+
+[dependencies]
+diffslicer-core = { path = "../diffslicer-core" }
+# The single UI entry point: re-exports gpui, gpui_platform, gpui-base,
+# gpui-component (via `component::*`) and the bundled assets.
+gpui-kit = "1.0.0"
+# Direct dependency for the grammar features that enable syntax
+# highlighting in the Diff component; cargo unifies it with gpui-kit's
+# re-export (same 1.x version line).
+gpui-component = { version = "1.0.0", features = ["tree-sitter-languages"] }
+# Hot reload for dev builds: gpui-kit 1.0.0 has no feature passthrough, so
+# the flag is enabled here instead — cargo unifies features across the
+# direct and gpui-kit's transitive `gpui =0.3.0` copies. GPUI's build
+# script only sets the `gpui_hot_reload` cfg in debug builds, so release
+# binaries are unaffected; the patching itself is driven by
+# `dx serve --hot-patch --bin diffslicer-desktop`, not by `cargo run`.
+gpui = { version = "0.3.0", features = ["hot-reload"] }
+# The picker previews highlight code with the component's tree-sitter
+# highlighter, which takes its text as a `Rope` — pinned to exactly the
+# version gpui-component builds against, so cargo unifies the two.
+ropey = "=2.0.0-beta.1"
+# The grammars for file types the component's language set does not
+# carry — Vue single-file components and OpenTofu/Terraform's HCL. Both
+# ride the same tree-sitter runtime (unified through gpui-component's
+# copy) and register into its `LanguageRegistry` at startup; see
+# `highlight.rs`.
+tree-sitter-vue-next = "0.1"
+tree-sitter-hcl = "1.1"
+# App-owned data (recent projects, UI settings) under dirs::cache_dir().
+dirs = "6"
+# The language-server auto-download: reqwest fetches the release assets
+# (the workspace pins the version so it unifies with rig's and the core's
+# copies in the tree). tar/flate2/zip unpack them; xz2 decodes the
+# `tar.xz` assets — unix-only, both because the windows releases ship
+# zips and because liblzma is not a windows dependency. The update check
+# rides octocrab over the same reqwest stack for the release read.
+reqwest.workspace = true
+octocrab.workspace = true
+tar = "0.4"
+flate2 = "1"
+zip = "2"
+# The reasoning-effort enum the config form edits.
+rig.workspace = true
+# Atomic writes of the comments file (§6.4): a temp file renamed over
+# the target, so an interrupted write never leaves a truncated file.
+tempfile.workspace = true
+# Cross-thread channel plumbing: the review worker replies through
+# futures oneshots awaited by GPUI tasks (the same shape as
+# App::prompt_for_paths).
+futures = "0.3"
+# The gpui HTTP adapter: gpui's `HttpClient` trait answers in
+# `anyhow::Result`, and its request bodies hand over `bytes::Bytes` —
+# both crates are already in the tree through reqwest and gpui, so the
+# adapter names them without a second copy.
+anyhow = "1"
+bytes = "1"
+secrecy.workspace = true
+# The repo watcher's fingerprints: digests over git state reads (§ watcher).
+sha2.workspace = true
+# GitHub's emoji shortcodes in the conversation's Markdown — `:rocket:`
+# and its kin stand up as the emoji themselves before the render reads
+# them; the lookup library behind the replacement.
+emojis = "0.9.1"
+# The Markdown parse behind the `<details>` split: the body's mdast tree
+# tells where the disclosure blocks stand. The same crate gpui-kit's
+# Markdown pipeline rides (gpui-base pins 1.0), so cargo unifies the two
+# and the tree carries no second copy.
+markdown = "1.0"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+toml.workspace = true
+tracing.workspace = true
+# The desktop's own diagnostics (config writes, worktree prunes, corrupt
+# stores) go through tracing like the CLI's — without a subscriber they
+# would vanish.
+tracing-subscriber.workspace = true
+
+[dev-dependencies]
+# The headless test context behind #[gpui_kit::test]: gated behind the
+# test-support feature, enabled for test builds like the component's.
+gpui = { version = "0.3.0", features = ["test-support"] }
+
+# xz decoding is unix-only: the `tar.xz` registry assets are unix
+# releases (windows ships zips), and liblzma is not a windows dependency.
+[target.'cfg(unix)'.dependencies]
+xz2 = "0.1"

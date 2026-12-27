@@ -3005,6 +3005,85 @@ dependencies = [
 ]
 
 [[package]]
+name = "diffslicer-cli"
+version = "0.1.0"
+dependencies = [
+ "clap",
+ "diffslicer-core",
+ "directories",
+ "secrecy",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+]
+
+[[package]]
+name = "diffslicer-core"
+version = "0.1.0"
+dependencies = [
+ "async-lsp",
+ "diffy",
+ "lsp-types 0.97.0",
+ "octocrab",
+ "reqwest 0.13.1",
+ "rig",
+ "schemars 1.2.3",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "tokio-util",
+ "toml 1.2.3+spec-1.1.0",
+ "topological-sort",
+ "tracing",
+ "tracing-subscriber",
+ "urlencoding",
+]
+
+[[package]]
+name = "diffslicer-desktop"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bytes",
+ "diffslicer-core",
+ "dirs 6.0.0",
+ "embed-resource",
+ "emojis",
+ "flate2",
+ "futures",
+ "gpui",
+ "gpui-component",
+ "gpui-kit",
+ "markdown",
+ "octocrab",
+ "reqwest 0.13.1",
+ "rig",
+ "ropey",
+ "secrecy",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "tar",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tokio",
+ "toml 1.2.3+spec-1.1.0",
+ "tracing",
+ "tracing-subscriber",
+ "tree-sitter-hcl",
+ "tree-sitter-vue-next",
+ "xz2",
+ "zip",
+]
+
+[[package]]
 name = "diffy"
 version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -9231,85 +9310,6 @@ dependencies = [
  "once_cell",
  "smallvec",
  "yoke",
-]
-
-[[package]]
-name = "rediff-cli"
-version = "0.1.0"
-dependencies = [
- "clap",
- "directories",
- "rediff-core",
- "secrecy",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
-]
-
-[[package]]
-name = "rediff-core"
-version = "0.1.0"
-dependencies = [
- "async-lsp",
- "diffy",
- "lsp-types 0.97.0",
- "octocrab",
- "reqwest 0.13.1",
- "rig",
- "schemars 1.2.3",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "tokio-util",
- "toml 1.2.3+spec-1.1.0",
- "topological-sort",
- "tracing",
- "tracing-subscriber",
- "urlencoding",
-]
-
-[[package]]
-name = "rediff-desktop"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "bytes",
- "dirs 6.0.0",
- "embed-resource",
- "emojis",
- "flate2",
- "futures",
- "gpui",
- "gpui-component",
- "gpui-kit",
- "markdown",
- "octocrab",
- "rediff-core",
- "reqwest 0.13.1",
- "rig",
- "ropey",
- "secrecy",
- "serde",
- "serde_json",
- "sha2 0.10.9",
- "tar",
- "tempfile",
- "thiserror 2.0.21",
- "tokio",
- "toml 1.2.3+spec-1.1.0",
- "tracing",
- "tracing-subscriber",
- "tree-sitter-hcl",
- "tree-sitter-vue-next",
- "xz2",
- "zip",
 ]
 
 [[package]]

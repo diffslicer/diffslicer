@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=diffslicer
+Comment=Review and refine AI-assisted code changes in git repositories
+Exec=diffslicer-desktop
+Icon=diffslicer
+Terminal=false
+Categories=Development;
+Keywords=git;diff;review;llm;
