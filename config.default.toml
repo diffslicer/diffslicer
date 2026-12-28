@@ -2,9 +2,32 @@
 #
 # The [llm] section points diffslicer at the model that groups your diff's hunks
 # into reviewable chunks — fill in `api_key` and `model`.
+#
+# The `[llm]` section is a tagged enum: `api_type` picks the backend,
+# and only that backend's fields follow. The HTTP backends take an
+# endpoint, a credential, and a model; the subscription CLIs take a
+# binary, a model, and their own session settings — no API key, base
+# URL, or API credits. Run `codex login` / `claude auth login` first.
+#
+# codex:
+#   [llm]
+#   api_type = "codex"
+#   reasoning = "medium"
+#   cmd = ["codex"]
+#   model = ""
+#   profile = "diffslicer"
+#
+# claude-code:
+#   [llm]
+#   api_type = "claude-code"
+#   reasoning = "medium"
+#   cmd = ["claude"]
+#   model = ""
+#   settings = "/home/you/.claude/diffslicer-settings.json"
 
 [llm]
-# 'openapi' (any OpenAI-shaped gateway) or 'anthropic'.
+# 'openai' (any OpenAI-shaped gateway), 'anthropic', 'codex', or
+# 'claude-code'.
 api_type = "openai"
 base_url = "https://api.openai.com/v1"
 # Reasoning effort: 'minimal', 'low', 'medium', 'high', 'xhigh' or 'max'.

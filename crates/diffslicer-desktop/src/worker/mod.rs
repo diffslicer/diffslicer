@@ -1912,7 +1912,9 @@ mod tests {
 
     use super::*;
     use crate::testutil::{head, raw_checkout, repo_with_branches, run_git};
-    use diffslicer_core::config::{ContextMode, LLMApiType, LLMConfig, LspTimeouts, LspWarmup};
+    use diffslicer_core::config::{
+        APIConfig, BackendConfig, ContextMode, LLMConfig, LspTimeouts, LspWarmup,
+    };
 
     /// A current-thread runtime for the worker's tests — the shape the
     /// worker itself rides, minus the thread. The [`github`] and
@@ -1929,12 +1931,13 @@ mod tests {
     fn dummy_config() -> DiffslicerConfig {
         DiffslicerConfig {
             llm: LLMConfig {
-                api_type: LLMApiType::default(),
-                base_url: "http://127.0.0.1:9/v1".to_owned(),
-                reasoning: rig::completion::Effort::Low,
-                api_key: SecretString::from("test-key"),
-                model: "test-model".to_owned(),
-                temperature: None,
+                backend: BackendConfig::OpenAI(APIConfig {
+                    base_url: "http://127.0.0.1:9/v1".to_owned(),
+                    reasoning: rig::completion::Effort::Low,
+                    api_key: SecretString::from("test-key"),
+                    model: "test-model".to_owned(),
+                    temperature: None,
+                }),
                 context_mode: ContextMode::default(),
             },
             lsp: HashMap::new(),
@@ -2373,12 +2376,13 @@ mod tests {
         let mut held = Some(open(dir.path()));
 
         let mut config = dummy_config();
-        config.llm.model = "new-model".to_owned();
+        config.llm.backend.set_model("new-model".to_owned());
         reconfigure(&runtime(), &mut held, config);
 
         let session = held.as_ref().expect("the session stands");
         assert_eq!(
-            session.config.llm.model, "new-model",
+            session.config.llm.backend.model(),
+            "new-model",
             "the session carries the config Settings just wrote"
         );
         teardown_session(&runtime(), held.expect("the session stands"));

@@ -75,7 +75,7 @@ impl Splitter {
         Self {
             repo: repo.to_path_buf(),
             context_mode: config.llm.context_mode,
-            llm: LLMClient::new(config.llm),
+            llm: LLMClient::new(&config.llm),
             lsp,
         }
     }
@@ -304,19 +304,23 @@ mod tests {
     use super::*;
     use crate::{
         DiffslicerError,
-        config::{ContextMode, DiffslicerConfig, LLMApiType, LLMConfig, LspTimeouts, LspWarmup},
+        config::{
+            APIConfig, BackendConfig, ContextMode, DiffslicerConfig, LLMConfig, LspTimeouts,
+            LspWarmup,
+        },
         observer::{SplitEvent, SplitObserver},
     };
 
     fn dummy_config() -> DiffslicerConfig {
         DiffslicerConfig {
             llm: LLMConfig {
-                api_type: LLMApiType::default(),
-                base_url: "http://127.0.0.1:9/v1".to_string(),
-                reasoning: rig::completion::Effort::Low,
-                api_key: SecretString::from("test-key"),
-                model: "test-model".to_string(),
-                temperature: None,
+                backend: BackendConfig::OpenAI(APIConfig {
+                    base_url: "http://127.0.0.1:9/v1".to_string(),
+                    reasoning: rig::completion::Effort::Low,
+                    api_key: SecretString::from("test-key"),
+                    model: "test-model".to_string(),
+                    temperature: None,
+                }),
                 context_mode: ContextMode::default(),
             },
             lsp: HashMap::new(),

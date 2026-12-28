@@ -103,20 +103,26 @@ fn load_dir(dir: &Path, implicit: bool) -> Result<(DiffslicerConfig, PathBuf), C
 }
 
 /// Env overrides: each non-empty `DIFFSLICER_LLM_*` wins over the file.
+/// Endpoint fields only reach the HTTP backends; the model override
+/// reaches every backend.
 fn apply_overrides(
     config: &mut DiffslicerConfig,
     api_key: Option<String>,
     base_url: Option<String>,
     model: Option<String>,
 ) {
-    if let Some(api_key) = api_key.filter(|value| !value.is_empty()) {
-        config.llm.api_key = SecretString::from(api_key);
+    if let Some(api_key) = api_key.filter(|value| !value.is_empty())
+        && let Some(api) = config.llm.backend.api_config_mut()
+    {
+        api.api_key = SecretString::from(api_key);
     }
-    if let Some(base_url) = base_url.filter(|value| !value.is_empty()) {
-        config.llm.base_url = base_url;
+    if let Some(base_url) = base_url.filter(|value| !value.is_empty())
+        && let Some(api) = config.llm.backend.api_config_mut()
+    {
+        api.base_url = base_url;
     }
     if let Some(model) = model.filter(|value| !value.is_empty()) {
-        config.llm.model = model;
+        config.llm.backend.set_model(model);
     }
 }
 
@@ -146,14 +152,24 @@ fn generate_default(path: &Path) {
 /// Fail at the boundary instead, listing what is missing and where to put
 /// it. Env overrides have already been applied, so env-only setups pass.
 fn ensure_llm_configured(config: &DiffslicerConfig, path: &Path) -> Result<(), ConfigError> {
+    // The CLI backends ride their tools' own sign-ins: no endpoint,
+    // credential, or model is needed here (an empty model stands for
+    // the tool's own default). A missing binary only surfaces at the
+    // first split, where it can say so plainly.
+    if config.llm.backend.is_cli_backend() {
+        return Ok(());
+    }
+    let Some(api) = config.llm.backend.api_config() else {
+        return Ok(());
+    };
     let mut missing = Vec::new();
-    if config.llm.base_url.is_empty() {
+    if api.base_url.is_empty() {
         missing.push("base_url");
     }
-    if config.llm.api_key.expose_secret().is_empty() {
+    if api.api_key.expose_secret().is_empty() {
         missing.push("api_key");
     }
-    if config.llm.model.is_empty() {
+    if api.model.is_empty() {
         missing.push("model");
     }
     if missing.is_empty() {
@@ -206,9 +222,12 @@ mod tests {
     #[test]
     fn env_overrides_win_over_the_file() {
         let mut config = defaults();
-        config.llm.api_key = SecretString::from("file-key");
-        config.llm.base_url = "https://file.example/v1".to_owned();
-        config.llm.model = "file-model".to_owned();
+        {
+            let api = config.llm.backend.api_config_mut().unwrap();
+            api.api_key = SecretString::from("file-key");
+            api.base_url = "https://file.example/v1".to_owned();
+        }
+        config.llm.backend.set_model("file-model".to_owned());
 
         apply_overrides(
             &mut config,
@@ -217,26 +236,30 @@ mod tests {
             Some("env-model".to_owned()),
         );
 
-        assert_eq!(config.llm.api_key.expose_secret(), "env-key");
-        assert_eq!(config.llm.base_url, "https://env.example/v1");
-        assert_eq!(config.llm.model, "env-model");
+        {
+            let api = config.llm.backend.api_config().unwrap();
+            assert_eq!(api.api_key.expose_secret(), "env-key");
+            assert_eq!(api.base_url, "https://env.example/v1");
+        }
+        assert_eq!(config.llm.backend.model(), "env-model");
     }
 
     #[test]
     fn absent_and_empty_overrides_leave_the_file_alone() {
         let mut config = defaults();
-        config.llm.api_key = SecretString::from("file-key");
+        config.llm.backend.api_config_mut().unwrap().api_key = SecretString::from("file-key");
 
         apply_overrides(&mut config, None, Some(String::new()), None);
 
-        assert_eq!(config.llm.api_key.expose_secret(), "file-key");
-        assert_eq!(config.llm.base_url, "https://api.openai.com/v1");
+        let api = config.llm.backend.api_config().unwrap();
+        assert_eq!(api.api_key.expose_secret(), "file-key");
+        assert_eq!(api.base_url, "https://api.openai.com/v1");
     }
 
     #[test]
     fn defaults_are_usable_without_a_config_file() {
         let config = defaults();
-        assert!(matches!(config.llm.api_type, LLMApiType::OpenAI));
+        assert_eq!(config.llm.backend.api_type(), LLMApiType::OpenAI);
         // The template stands the timeouts at the documented defaults.
         assert_eq!(config.lsp_timeouts, LspTimeouts::default());
         assert_eq!(
@@ -362,7 +385,7 @@ mod tests {
         // The template now exists on disk, and this run stands at its
         // defaults — one source of truth.
         assert_eq!(fs::read(&path).expect("read"), DEFAULT_CONFIG_TEMPLATE);
-        assert!(matches!(config.llm.api_type, LLMApiType::OpenAI));
+        assert_eq!(config.llm.backend.api_type(), LLMApiType::OpenAI);
         assert!(!config.lsp.is_empty());
     }
 
@@ -374,8 +397,17 @@ mod tests {
         let (config, path) = load_dir(dir.path(), false).expect("parses");
 
         assert_eq!(path, dir.path().join("config.toml"));
-        assert_eq!(config.llm.model, "any-model");
-        assert_eq!(config.llm.api_key.expose_secret(), "secret");
+        assert_eq!(config.llm.backend.model(), "any-model");
+        assert_eq!(
+            config
+                .llm
+                .backend
+                .api_config()
+                .unwrap()
+                .api_key
+                .expose_secret(),
+            "secret"
+        );
         // No `[lsp]` section: the review runs without language servers.
         assert!(config.lsp.is_empty());
     }
@@ -401,10 +433,27 @@ mod tests {
     }
 
     #[test]
+    fn a_codex_llm_needs_no_credential_or_endpoint() {
+        // The template's placeholders stand as-is: the CLI tools'
+        // own sign-ins supply everything.
+        for api_type in ["codex", "claude-code"] {
+            let config: DiffslicerConfig = toml::from_str(&format!(
+                "[llm]\napi_type = \"{api_type}\"\nreasoning = \"medium\"\n"
+            ))
+            .expect("parses");
+            ensure_llm_configured(&config, Path::new("/diffslicer/config.toml"))
+                .expect("cli backend");
+        }
+    }
+
+    #[test]
     fn a_configured_llm_passes() {
         let mut config = defaults();
-        config.llm.api_key = SecretString::from("sk-test");
-        config.llm.model = "test-model".to_owned();
+        {
+            let api = config.llm.backend.api_config_mut().unwrap();
+            api.api_key = SecretString::from("sk-test");
+            api.model = "test-model".to_owned();
+        }
 
         ensure_llm_configured(&config, Path::new("/diffslicer/config.toml")).expect("configured");
     }
