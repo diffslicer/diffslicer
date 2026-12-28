@@ -303,7 +303,13 @@ impl FileBody {
 
     /// A fresh unified diff state for the pane's file.
     fn new_diff_state(cx: &mut App) -> Entity<DiffState> {
-        cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(DiffMode::Unified))
+        cx.new(|cx| {
+            DiffState::new(Vec::new(), cx)
+                .with_mode(DiffMode::Unified)
+                .with_syntax_highlighter(crate::highlight::diff_highlighter(
+                    cx.theme().highlight_theme.clone(),
+                ))
+        })
     }
 }
 

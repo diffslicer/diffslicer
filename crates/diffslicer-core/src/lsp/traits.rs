@@ -22,6 +22,14 @@ pub trait ServerAdapter {
         Vec::new()
     }
 
+    /// The `initialize` handshake's `initializationOptions`, when the
+    /// server needs some — typescript-language-server's tsserver
+    /// plugins ride here (the Vue plugin, so `.vue` files resolve
+    /// through tsserver). The default sends none.
+    fn initialization_options(&self, _cx: &ServerContext<'_>) -> Option<serde_json::Value> {
+        None
+    }
+
     /// One notification the server sent: answer what it blocks on,
     /// ignore the rest — `vue-language-server`'s tsserver round-trips
     /// ride here. The default ignores everything.
@@ -61,6 +69,10 @@ pub struct ServerContext<'a> {
     /// The server's root inside the review tree, relative to it — an
     /// empty path is the review tree's root itself.
     pub anchor: &'a Path,
+    /// The server's root inside the review tree, absolute — the
+    /// counterpart of [`Self::root_in_checkout`] for walks that start
+    /// in the tree the server actually reads.
+    pub root: &'a Path,
 }
 
 impl ServerContext<'_> {
@@ -100,7 +112,8 @@ mod tests {
         assert_eq!(
             ServerContext {
                 checkout: None,
-                anchor: Path::new("backend")
+                anchor: Path::new("backend"),
+                root: Path::new("/review/backend"),
             }
             .root_in_checkout(),
             None
@@ -108,7 +121,8 @@ mod tests {
         assert_eq!(
             ServerContext {
                 checkout: None,
-                anchor: Path::new("")
+                anchor: Path::new(""),
+                root: Path::new("/review"),
             }
             .root_in_checkout(),
             None
@@ -118,7 +132,8 @@ mod tests {
         assert_eq!(
             ServerContext {
                 checkout: Some(Path::new("/checkout")),
-                anchor: Path::new("")
+                anchor: Path::new(""),
+                root: Path::new("/review"),
             }
             .root_in_checkout(),
             Some(PathBuf::from("/checkout"))
@@ -127,7 +142,8 @@ mod tests {
         assert_eq!(
             ServerContext {
                 checkout: Some(Path::new("/checkout")),
-                anchor: Path::new("backend/apps/api")
+                anchor: Path::new("backend/apps/api"),
+                root: Path::new("/review/backend/apps/api"),
             }
             .root_in_checkout(),
             Some(PathBuf::from("/checkout/backend/apps/api"))

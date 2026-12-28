@@ -19,7 +19,7 @@ use super::{
     definitions::Definition,
     hover::HoverDocs,
     process::{LspProcess, LspProcessConfig},
-    servers::{rust_analyzer::RustAnalyzer, ty::Ty, vue::Vue},
+    servers::{rust_analyzer::RustAnalyzer, ty::Ty, typescript::TypeScript, vue::Vue},
     traits::{ServerAdapter, ServerContext},
 };
 use crate::{
@@ -147,7 +147,10 @@ impl LSPClient {
             let Ok(resolved) = self.resolve_path(file) else {
                 continue;
             };
-            for name in self.server_names_for_file(file) {
+            // Position queries carry a fallback the symbol listing
+            // does not — a `.vue` file prewarms the TypeScript server
+            // too, so its project loads before the first jump.
+            for name in self.position_server_names_for_file(file) {
                 let Some(config) = self.config.get(name.as_str()) else {
                     continue;
                 };
@@ -308,7 +311,7 @@ impl LSPClient {
         observer: Option<&dyn SplitObserver>,
     ) -> DiffslicerResult<Vec<Definition>> {
         let mut definitions = Vec::new();
-        for name in self.server_names_for_file(file) {
+        for name in self.position_server_names_for_file(file) {
             match self.definition_at(&name, file, position, observer).await {
                 Ok(mut found) => definitions.append(&mut found),
                 Err(err) => tracing::warn!(
@@ -338,7 +341,7 @@ impl LSPClient {
         observer: Option<&dyn SplitObserver>,
     ) -> DiffslicerResult<Vec<Definition>> {
         let mut definitions = Vec::new();
-        for name in self.server_names_for_file(file) {
+        for name in self.position_server_names_for_file(file) {
             match self.references_at(&name, file, position, observer).await {
                 Ok(mut found) => definitions.append(&mut found),
                 Err(err) => tracing::warn!(
@@ -369,7 +372,7 @@ impl LSPClient {
         observer: Option<&dyn SplitObserver>,
     ) -> DiffslicerResult<Option<HoverDocs>> {
         let mut docs = Vec::new();
-        for name in self.server_names_for_file(file) {
+        for name in self.position_server_names_for_file(file) {
             match self.hover_at(&name, file, position, observer).await {
                 Ok(Some(found)) => docs.push(found),
                 Ok(None) => {}
@@ -446,6 +449,34 @@ impl LSPClient {
         names
     }
 
+    /// The servers a position query (`go_to_definition`, `find_references`,
+    /// `hover`) asks about `file`: the extension's own servers, plus —
+    /// for `.vue` files — `typescript-language-server` when configured.
+    ///
+    /// `@vue/language-server` registers no TypeScript semantic plugin, so
+    /// its definition, reference, and hover answers for a Vue SFC stand
+    /// empty however well it lists the file's symbols; tsserver loaded
+    /// with `@vue/typescript-plugin` answers them through the virtual
+    /// files it generates for the SFC. The fallback joins position
+    /// queries only: `definitions_in_file` stays with the Vue server,
+    /// whose symbol list the TypeScript plugin's would duplicate.
+    fn position_server_names_for_file(&self, file: &Path) -> Vec<String> {
+        let mut names = self.server_names_for_file(file);
+        let is_vue = file
+            .extension()
+            .and_then(OsStr::to_str)
+            .is_some_and(|extension| extension.eq_ignore_ascii_case("vue"));
+        if is_vue
+            && self.config.contains_key("typescript-language-server")
+            && !names
+                .iter()
+                .any(|name| name == "typescript-language-server")
+        {
+            names.push("typescript-language-server".to_string());
+        }
+        names
+    }
+
     /// Language id to report for `file` on server `name`.
     fn language_id(&self, name: &str, file: &Path) -> String {
         let extension = file.extension().and_then(OsStr::to_str).unwrap_or("");
@@ -478,14 +509,29 @@ impl LSPClient {
             return Ok(server_id.clone());
         }
 
-        // The adapter the server's config key claims, if any: it knows
-        // the environment the process needs and any private
-        // notifications it expects answers to.
-        let adapter = adapter_for(name);
-
         let server_id = format!("{name}-{}", self.next_server_id);
         self.next_server_id += 1;
-        let mut process_config = build_process_config(&server_id, config, &root, &self.timeouts)?;
+        // The adapter the server's config key claims, if any: it knows
+        // the environment the process needs, any private notifications
+        // it expects answers to, and any `initializationOptions` the
+        // handshake should carry.
+        let adapter = adapter_for(name);
+        let mut process_config = build_process_config(
+            &server_id,
+            config,
+            &root,
+            &self.timeouts,
+            adapter.and_then(|adapter| {
+                let context = ServerContext {
+                    checkout: self.checkout.as_deref(),
+                    anchor: root
+                        .strip_prefix(&self.project)
+                        .unwrap_or_else(|_| Path::new("")),
+                    root: &root,
+                };
+                adapter.initialization_options(&context)
+            }),
+        )?;
 
         // Only a server an adapter claims speaks a private protocol the
         // generic plumbing cannot answer itself: its notifications ride a
@@ -505,6 +551,7 @@ impl LSPClient {
                 anchor: root
                     .strip_prefix(&self.project)
                     .unwrap_or_else(|_| Path::new("")),
+                root: &root,
             };
             for (env_key, env_value) in adapter.environment(&context) {
                 process_config.environment.push((env_key, env_value));
@@ -962,6 +1009,7 @@ fn adapter_for(name: &str) -> Option<&'static (dyn ServerAdapter + Sync)> {
         "rust-analyzer" => Some(&RustAnalyzer),
         "ty" => Some(&Ty),
         "vue-language-server" => Some(&Vue),
+        "typescript-language-server" => Some(&TypeScript),
         _ => None,
     }
 }
@@ -978,6 +1026,7 @@ fn build_process_config(
     config: &LSPConfig,
     root: &Path,
     timeouts: &LspTimeouts,
+    initialization_options: Option<serde_json::Value>,
 ) -> DiffslicerResult<LspProcessConfig> {
     let Some(program) = config.cmd.first() else {
         return Err(DiffslicerError::IncorrectLSPCommand(format!(
@@ -993,6 +1042,7 @@ fn build_process_config(
         // and their own discovery from there.
         working_directory: Some(root.to_path_buf()),
         environment: Vec::new(),
+        initialization_options,
         timeouts: timeouts.clone(),
     })
 }
@@ -1304,6 +1354,47 @@ mod tests {
     }
 
     #[test]
+    fn vue_position_queries_fall_back_to_the_typescript_server() {
+        let mk = |cmd: &str, exts: &[&str]| LSPConfig {
+            cmd: vec![cmd.to_string()],
+            file_extensions: exts.iter().map(ToString::to_string).collect(),
+            root_markers: vec![],
+            language_ids: HashMap::new(),
+        };
+        let config: HashMap<String, LSPConfig> = [
+            (
+                "vue-language-server".to_string(),
+                mk("vue-language-server", &["vue"]),
+            ),
+            (
+                "typescript-language-server".to_string(),
+                mk("typescript-language-server", &["ts", "js"]),
+            ),
+        ]
+        .into();
+        let client = LSPClient::new(config, LspTimeouts::default(), Path::new("."));
+        // A `.vue` position query joins the TypeScript server, which
+        // answers it through the Vue tsserver plugin.
+        assert_eq!(
+            client.position_server_names_for_file(Path::new("App.vue")),
+            vec![
+                "vue-language-server".to_string(),
+                "typescript-language-server".to_string()
+            ]
+        );
+        // The symbol listing stays with the Vue server alone.
+        assert_eq!(
+            client.server_names_for_file(Path::new("App.vue")),
+            vec!["vue-language-server".to_string()]
+        );
+        // Other extensions never pick up the fallback.
+        assert_eq!(
+            client.position_server_names_for_file(Path::new("main.ts")),
+            vec!["typescript-language-server".to_string()]
+        );
+    }
+
+    #[test]
     fn find_root_without_parent_falls_back_to_project() {
         let root = find_root(
             Path::new("file.rs"),
@@ -1389,8 +1480,14 @@ mod tests {
             startup_secs: 7.0,
             request_secs: 0.2,
         };
-        let cfg = build_process_config("rust-analyzer-0", &config, Path::new("/repo"), &timeouts)
-            .unwrap();
+        let cfg = build_process_config(
+            "rust-analyzer-0",
+            &config,
+            Path::new("/repo"),
+            &timeouts,
+            None,
+        )
+        .unwrap();
         assert_eq!(cfg.server_id, "rust-analyzer-0");
         assert_eq!(cfg.command, "rust-analyzer");
         // Everything past the command rides as arguments.
@@ -1410,7 +1507,13 @@ mod tests {
             ..config
         };
         assert!(matches!(
-            build_process_config("rust-analyzer-0", &empty, Path::new("/repo"), &timeouts),
+            build_process_config(
+                "rust-analyzer-0",
+                &empty,
+                Path::new("/repo"),
+                &timeouts,
+                None
+            ),
             Err(DiffslicerError::IncorrectLSPCommand(_))
         ));
     }
@@ -1480,6 +1583,7 @@ mod tests {
         assert!(adapter_for("rust-analyzer").is_some());
         assert!(adapter_for("ty").is_some());
         assert!(adapter_for("vue-language-server").is_some());
+        assert!(adapter_for("typescript-language-server").is_some());
         assert!(adapter_for("gopls").is_none());
         assert!(adapter_for("").is_none());
     }

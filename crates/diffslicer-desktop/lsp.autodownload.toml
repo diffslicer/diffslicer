@@ -260,10 +260,12 @@ package = "typescript-language-server"
 version = "6.1.0"
 
 # Vue SFCs. The server needs TypeScript beside it (a peer dependency —
-# npm installs it automatically). It blocks every query until the client
-# answers its `tsserver/request` round-trips; diffslicer answers them with
-# null, keeping the server on its tsconfig-less language service —
-# structural queries work, TypeScript-dependent ones stay empty.
+# npm installs it automatically), and `@vue/typescript-plugin` rides
+# along as a dependency too: the TypeScript server loads it for `.vue`
+# definition, reference, and hover queries. The Vue server itself
+# blocks every query until the client answers its `tsserver/request`
+# round-trips; diffslicer answers them with null, keeping it on its
+# tsconfig-less language service — structural queries work.
 [[lsp_autodownload.npm]]
 name = "vue-language-server"
 package = "@vue/language-server"

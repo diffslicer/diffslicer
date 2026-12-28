@@ -118,6 +118,7 @@ use gpui_kit::{
     Subscription, WeakEntity, Window,
     base::{NavMotion, NavStackState},
     component::{
+        ActiveTheme as _,
         diff::{DiffFile, DiffMode, DiffState},
         input::{InputEvent, InputState},
     },
@@ -420,7 +421,13 @@ impl ReviewScreen {
     ) -> Entity<DiffState> {
         // The diff state lives for the whole review session: one retained
         // entity, `set_files` on every chunk change.
-        let diff_state = cx.new(|cx| DiffState::new(Vec::new(), cx).with_mode(diff_mode));
+        let diff_state = cx.new(|cx| {
+            DiffState::new(Vec::new(), cx)
+                .with_mode(diff_mode)
+                .with_syntax_highlighter(crate::highlight::diff_highlighter(
+                    cx.theme().highlight_theme.clone(),
+                ))
+        });
         // The composer's save key belongs to this page: the binding only
         // fires while the comment box holds the focus.
         cx.bind_keys([

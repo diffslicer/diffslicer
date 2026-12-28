@@ -315,7 +315,10 @@ mod tests {
         AppContext as _, Bounds, Entity, IntoElement, ParentElement as _, Pixels, Point, Render,
         Styled as _,
         base::NavStackState,
-        component::diff::{Diff, DiffFile, DiffLinePosition, DiffMode, DiffSide, DiffState},
+        component::{
+            ActiveTheme as _,
+            diff::{Diff, DiffFile, DiffLinePosition, DiffMode, DiffSide, DiffState},
+        },
         div, point, px, size,
     };
 
@@ -668,7 +671,13 @@ mod tests {
                     )
                 });
                 *slot.borrow_mut() = Some((app, screen.clone()));
-                let diff = cx.new(|cx| DiffState::new(files, cx).with_mode(DiffMode::Unified));
+                let diff = cx.new(|cx| {
+                    DiffState::new(files, cx)
+                        .with_mode(DiffMode::Unified)
+                        .with_syntax_highlighter(crate::highlight::diff_highlighter(
+                            cx.theme().highlight_theme.clone(),
+                        ))
+                });
                 ReachProbe {
                     diff,
                     weak_hover: Some(screen.downgrade()),
