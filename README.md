@@ -1,4 +1,9 @@
-# Diffslicer
+<div align="center">
+    <img src="./images/logo.svg" width="256"/>
+    <h2>Diffslicer</h2>
+    <p>Make code review a piece of cake!</p>
+</div>
+
 
 This project's sole purpose is to simplify human reviews by spliting huge requests
 into smaller reviewable chunks.
