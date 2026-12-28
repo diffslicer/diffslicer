@@ -33,13 +33,19 @@
 //! the peek sheets' picker previews map the extensions in their own table
 //! (`review::peek::preview_language`).
 
+use std::{
+    collections::HashMap,
+    sync::{Arc, Mutex},
+};
+
 use gpui_kit::{
-    SharedString,
+    HighlightStyle, SharedString,
     component::{
         diff::DiffFile,
-        highlighter::{GrammarConfig, LanguageRegistry},
+        highlighter::{GrammarConfig, HighlightTheme, LanguageRegistry, SyntaxHighlighter},
     },
 };
+use ropey::Rope;
 
 /// The HTML tag rules the Vue query inherits: `tree-sitter-vue`'s own
 /// `queries/html_tags/highlights.scm`, verbatim.
@@ -132,6 +138,46 @@ pub fn with_extra_languages(files: Vec<DiffFile>) -> Vec<DiffFile> {
             None => file,
         })
         .collect()
+}
+
+/// The diff viewer's application highlighter: styles one hunk side's text
+/// through [`SyntaxHighlighter::styles`], the path that computes
+/// injection layers.
+///
+/// The component's own `capture_names` path — what the viewer uses
+/// without this — takes the grammar's injections query out before
+/// parsing and restores it only after, so the injection layers it then
+/// reads stand empty: injected content (a Vue `<script>` block's
+/// JavaScript/TypeScript, a `<style>` block's CSS, an interpolation's
+/// expression) never colours in the diff view, however well the grammar
+/// and queries parse. `styles` parses with the query in place and
+/// returns the injected captures. The chunk diffs render whole files,
+/// so a hunk side carries the `<script>`/`<style>` opening tag its
+/// injection keys on.
+///
+/// Styles are resolved against `theme` as they are produced and kept
+/// as returned — the component resolves no names at paint time for an
+/// application highlighter — so capture the theme current when the
+/// diff state is built and set a fresh highlighter when it changes.
+/// Highlighters are cached per language behind a lock: building one
+/// compiles its queries, and the viewer asks once per hunk side.
+pub fn diff_highlighter(
+    theme: Arc<HighlightTheme>,
+) -> impl Fn(&str, &str) -> Vec<(std::ops::Range<usize>, HighlightStyle)> + Send + Sync + 'static {
+    let highlighters: Mutex<HashMap<String, SyntaxHighlighter>> = Mutex::new(HashMap::new());
+    move |language, text| {
+        // The lock is released before returning: the styles are owned,
+        // and holding the cache through the call would serialize
+        // highlighters the viewer no longer needs.
+        let mut cache = highlighters.lock().expect("diff highlighter cache");
+        let highlighter = cache
+            .entry(language.to_string())
+            .or_insert_with(|| SyntaxHighlighter::new(language));
+        highlighter.update(None, &Rope::from_str(text), None);
+        let styles = highlighter.styles(&(0..text.len()), &*theme);
+        drop(cache);
+        styles
+    }
 }
 
 #[cfg(test)]
@@ -299,6 +345,66 @@ mod tests {
         assert!(
             is_colored(&styles, &property),
             "the style block's property should be coloured through the injection: {styles:?}"
+        );
+    }
+
+    #[test]
+    fn the_diff_highlighter_colours_lang_ts_scripts_and_styles() {
+        register();
+        let highlighter = diff_highlighter(HighlightTheme::default_dark());
+        let code = concat!(
+            "<script setup lang=\"ts\">\n",
+            "const count: number = 0;\n",
+            "</script>\n",
+            "<template>\n",
+            "  <p>{{ count }}</p>\n",
+            "</template>\n",
+            "<style>\n",
+            ".count { color: red; }\n",
+            "</style>\n",
+        );
+        let styles = highlighter("vue", code);
+
+        // The script's keyword and type: coloured only through the
+        // injection into TypeScript — the path the viewer's own
+        // `capture_names` leaves empty.
+        let keyword = span_of(code, "const");
+        assert!(
+            is_colored(&styles, &keyword),
+            "the diff highlighter should colour a lang=\"ts\" script's keyword: {styles:?}"
+        );
+        let ty = span_of(code, "number");
+        assert!(
+            is_colored(&styles, &ty),
+            "the diff highlighter should colour a lang=\"ts\" script's type: {styles:?}"
+        );
+        // The template's interpolation: the identifier inside the braces
+        // (the delimiters themselves carry no colour in the theme) — the
+        // sparse default_dark theme leaves `variable` uncoloured, so the
+        // injection is asserted through the named-colour helper instead.
+        let interpolation_start = code.find("{{ count }}").unwrap() + 3;
+        let interpolation = interpolation_start..interpolation_start + "count".len();
+        let named = highlight("vue", code);
+        assert!(
+            is_hued(&named, &interpolation, HUE_VARIABLE),
+            "an interpolation's identifier should inject into TypeScript as a variable: {named:?}"
+        );
+        let property = span_of(code, "color");
+        assert!(
+            is_colored(&styles, &property),
+            "the diff highlighter should colour a style block's property: {styles:?}"
+        );
+    }
+
+    #[test]
+    fn the_diff_highlighter_colours_lang_js_scripts() {
+        register();
+        let highlighter = diff_highlighter(HighlightTheme::default_dark());
+        let code = "<script lang=\"js\">\nconst count = 0;\n</script>\n";
+        let styles = highlighter("vue", code);
+        assert!(
+            is_colored(&styles, &span_of(code, "const")),
+            "the diff highlighter should colour a lang=\"js\" script: {styles:?}"
         );
     }
 

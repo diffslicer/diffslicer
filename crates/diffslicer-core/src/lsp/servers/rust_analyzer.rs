@@ -217,7 +217,11 @@ mod tests {
     fn environment_points_cargo_at_the_checkout_target_dir() {
         let env_of = |checkout: Option<&Path>, anchor: &Path| {
             RustAnalyzer
-                .environment(&ServerContext { checkout, anchor })
+                .environment(&ServerContext {
+                    checkout,
+                    anchor,
+                    root: Path::new("/review"),
+                })
                 .first()
                 .map(|(_, value)| PathBuf::from(value))
         };

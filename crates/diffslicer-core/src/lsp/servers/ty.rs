@@ -58,7 +58,11 @@ mod tests {
     #[test]
     fn environment_names_the_virtualenv_closest_to_the_anchor() {
         let env_of = |checkout: Option<&Path>, anchor: &Path| {
-            Ty.environment(&ServerContext { checkout, anchor })
+            Ty.environment(&ServerContext {
+                checkout,
+                anchor,
+                root: Path::new("/review"),
+            })
         };
 
         let dir = tempfile::tempdir().unwrap();

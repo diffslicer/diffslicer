@@ -3,4 +3,5 @@
 
 pub mod rust_analyzer;
 pub mod ty;
+pub mod typescript;
 pub mod vue;

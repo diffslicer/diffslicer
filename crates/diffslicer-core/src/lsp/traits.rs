@@ -6,7 +6,10 @@ use std::{
 
 use async_lsp::AnyNotification;
 
-use crate::{config::LspWarmup, lsp::process::LspProcess};
+use crate::{
+    config::LspWarmup,
+    lsp::{definitions::Definition, process::LspProcess},
+};
 
 /// What one server implementation knows that the generic client does
 /// not: the environment its process needs, and the private
@@ -20,6 +23,14 @@ pub trait ServerAdapter {
     /// none.
     fn environment(&self, _cx: &ServerContext<'_>) -> Vec<(String, String)> {
         Vec::new()
+    }
+
+    /// The `initialize` handshake's `initializationOptions`, when the
+    /// server needs some — typescript-language-server's tsserver
+    /// plugins ride here (the Vue plugin, so `.vue` files resolve
+    /// through tsserver). The default sends none.
+    fn initialization_options(&self, _cx: &ServerContext<'_>) -> Option<serde_json::Value> {
+        None
     }
 
     /// One notification the server sent: answer what it blocks on,
@@ -50,6 +61,20 @@ pub trait ServerAdapter {
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async {})
     }
+
+    /// Rewrite one definition this server answered through a generated
+    /// declaration that names the real target, to a definition of that
+    /// target — a `typeof import(...)` alias line, as Nuxt's
+    /// `components.d.ts` writes every auto-registered component.
+    /// Return `None` to keep the answer as answered. Only the server's
+    /// own adapter rewrites its answers; the generic client asks and
+    /// keeps whatever comes back.
+    fn resolve_definition_alias<'a>(
+        &'a self,
+        _definition: &'a Definition,
+    ) -> Pin<Box<dyn Future<Output = Option<Definition>> + Send + 'a>> {
+        Box::pin(async { None })
+    }
 }
 
 /// What the client hands an adapter when it configures a server
@@ -61,6 +86,10 @@ pub struct ServerContext<'a> {
     /// The server's root inside the review tree, relative to it — an
     /// empty path is the review tree's root itself.
     pub anchor: &'a Path,
+    /// The server's root inside the review tree, absolute — the
+    /// counterpart of [`Self::root_in_checkout`] for walks that start
+    /// in the tree the server actually reads.
+    pub root: &'a Path,
 }
 
 impl ServerContext<'_> {
@@ -100,7 +129,8 @@ mod tests {
         assert_eq!(
             ServerContext {
                 checkout: None,
-                anchor: Path::new("backend")
+                anchor: Path::new("backend"),
+                root: Path::new("/review/backend"),
             }
             .root_in_checkout(),
             None
@@ -108,7 +138,8 @@ mod tests {
         assert_eq!(
             ServerContext {
                 checkout: None,
-                anchor: Path::new("")
+                anchor: Path::new(""),
+                root: Path::new("/review"),
             }
             .root_in_checkout(),
             None
@@ -118,7 +149,8 @@ mod tests {
         assert_eq!(
             ServerContext {
                 checkout: Some(Path::new("/checkout")),
-                anchor: Path::new("")
+                anchor: Path::new(""),
+                root: Path::new("/review"),
             }
             .root_in_checkout(),
             Some(PathBuf::from("/checkout"))
@@ -127,7 +159,8 @@ mod tests {
         assert_eq!(
             ServerContext {
                 checkout: Some(Path::new("/checkout")),
-                anchor: Path::new("backend/apps/api")
+                anchor: Path::new("backend/apps/api"),
+                root: Path::new("/review/backend/apps/api"),
             }
             .root_in_checkout(),
             Some(PathBuf::from("/checkout/backend/apps/api"))

@@ -111,6 +111,10 @@ pub struct LspProcessConfig {
     /// Environment added on top of the inherited one — `ty`'s `VIRTUAL_ENV`
     /// and rust-analyzer's `CARGO_TARGET_DIR` ride here.
     pub environment: Vec<(String, String)>,
+    /// The `initialize` handshake's `initializationOptions`, when the
+    /// server's adapter names some — typescript-language-server's
+    /// tsserver plugins ride here. `None` sends no member.
+    pub initialization_options: Option<Value>,
     /// The startup and request deadlines every call observes.
     pub timeouts: LspTimeouts,
 }
@@ -127,6 +131,7 @@ pub struct LspProcess {
     child: Option<Child>,
     /// async-lsp's handle to the server.
     socket: ServerSocket,
+    initialization_options: Option<Value>,
     timeouts: LspTimeouts,
     /// Version per open document: a `didChange` must carry a version greater
     /// than the `didOpen` that opened it, or a server may discard the change.
@@ -156,6 +161,7 @@ impl LspProcess {
             args,
             working_directory,
             environment,
+            initialization_options,
             timeouts,
         } = config;
 
@@ -208,6 +214,7 @@ impl LspProcess {
             server_id,
             child: Some(child),
             socket,
+            initialization_options,
             timeouts,
             doc_versions: Mutex::new(HashMap::new()),
             _mainloop: mainloop,
@@ -288,7 +295,11 @@ impl LspProcess {
         root: &Path,
         workspace_folders: &[PathBuf],
     ) -> DiffslicerResult<Value> {
-        let params = initialize_params(root, workspace_folders);
+        let params = initialize_params(
+            root,
+            workspace_folders,
+            self.initialization_options.as_ref(),
+        );
 
         let startup = self.timeouts.startup_timeout();
         let result = self
@@ -665,7 +676,11 @@ where
 /// it is also listed under, diffslicer's identity, and the client
 /// capabilities — nothing but the hover's content formats. Split out for
 /// testing.
-fn initialize_params(root: &Path, workspace_folders: &[PathBuf]) -> Value {
+fn initialize_params(
+    root: &Path,
+    workspace_folders: &[PathBuf],
+    initialization_options: Option<&Value>,
+) -> Value {
     let folders: Vec<Value> = workspace_folders
         .iter()
         .map(|folder| {
@@ -678,7 +693,7 @@ fn initialize_params(root: &Path, workspace_folders: &[PathBuf]) -> Value {
             })
         })
         .collect();
-    json!({
+    let mut params = json!({
         "processId": std::process::id(),
         "clientInfo": { "name": "diffslicer", "version": env!("CARGO_PKG_VERSION") },
         // Diffslicer asks plain questions and reads plain answers; it acts
@@ -700,7 +715,11 @@ fn initialize_params(root: &Path, workspace_folders: &[PathBuf]) -> Value {
         "workspaceFolders": folders,
         "rootPath": root.to_string_lossy(),
         "rootUri": uri_for_path(root),
-    })
+    });
+    if let Some(options) = initialization_options {
+        params["initializationOptions"] = options.clone();
+    }
+    params
 }
 
 /// A `textDocumentPosition` params object: the document plus a position.
@@ -802,6 +821,7 @@ mod tests {
         let params = initialize_params(
             root,
             &[PathBuf::from("/repo"), PathBuf::from("/repo/apps/api")],
+            None,
         );
 
         // The root anchors the session...
@@ -826,6 +846,19 @@ mod tests {
             })
         );
         assert_eq!(params["trace"], json!("off"));
+        // No adapter named any: the member stays out entirely.
+        assert!(params.get("initializationOptions").is_none());
+    }
+
+    #[test]
+    fn initialize_params_carry_the_adapter_initialization_options() {
+        let options = json!({ "plugins": [{ "name": "@vue/typescript-plugin" }] });
+        let params = initialize_params(
+            Path::new("/repo"),
+            &[PathBuf::from("/repo")],
+            Some(&options),
+        );
+        assert_eq!(params["initializationOptions"], options);
     }
 
     #[test]
@@ -914,6 +947,7 @@ mod tests {
             ],
             working_directory: None,
             environment: Vec::new(),
+            initialization_options: None,
             timeouts: LspTimeouts::default(),
         };
         let mut process = LspProcess::spawn(config, None).expect("spawn");
@@ -935,6 +969,7 @@ mod tests {
             args: vec!["-c".to_string(), "sleep 30".to_string()],
             working_directory: None,
             environment: Vec::new(),
+            initialization_options: None,
             timeouts: LspTimeouts::default(),
         };
         let process = LspProcess::spawn(config, None).expect("spawn");
@@ -1002,6 +1037,7 @@ mod tests {
             args: vec!["30".to_string()],
             working_directory: None,
             environment: Vec::new(),
+            initialization_options: None,
             timeouts: LspTimeouts::default(),
         };
         let mut process = LspProcess::spawn(config, None).expect("spawn");
