@@ -77,11 +77,20 @@ gpui_kit::assets::icon_assets!(
 );
 
 /// The app's asset source: the default icon bundle plus the catalog icons
-/// the app reaches for beyond it.
+/// the app reaches for beyond it, and the topbar's logo.
+///
+/// The logo is `icons/logo.png`, a raster of `images/logo.svg` rendered
+/// at 16× display size (`rsvg-convert -w 472 images/logo.svg -o
+/// icons/logo.png`); re-render it whenever the SVG changes. GPUI's
+/// `svg()` element paints only a monochrome alpha mask, so the coloured
+/// mark rides as a PNG through `img` instead.
 struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
+        if path == "logo.png" {
+            return Ok(Some(Cow::Borrowed(include_bytes!("../icons/logo.png"))));
+        }
         match gpui_kit::assets::Assets::get(path) {
             Some(file) => Ok(Some(file.data)),
             None => CatalogIcons.load(path),
@@ -91,6 +100,9 @@ impl AssetSource for AppAssets {
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
         let mut paths = AssetSource::list(&gpui_kit::assets::Assets, path)?;
         paths.extend(CatalogIcons.list(path)?);
+        if "logo.png".starts_with(path) {
+            paths.push("logo.png".into());
+        }
         Ok(paths)
     }
 }
@@ -265,5 +277,21 @@ mod tests {
             let loaded = AppAssets.load(path).expect("the asset source answers");
             assert!(loaded.is_some(), "{path} stands in the asset source");
         }
+    }
+
+    /// The topbar's logo loads from the asset source too: an `img`
+    /// whose source the source cannot answer draws blank.
+    #[test]
+    fn the_asset_source_carries_the_topbar_logo() {
+        let loaded = AppAssets
+            .load("logo.png")
+            .expect("the asset source answers");
+        assert!(loaded.is_some(), "logo.png stands in the asset source");
+        assert!(
+            AssetSource::list(&AppAssets, "")
+                .expect("the asset source lists")
+                .contains(&SharedString::from("logo.png")),
+            "logo.png is listed"
+        );
     }
 }
