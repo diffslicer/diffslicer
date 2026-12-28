@@ -89,6 +89,91 @@ async fn definitions_list_the_sfc_symbols() {
     client.shutdown().await;
 }
 
+/// With both servers configured, asking the Vue server for a file's
+/// symbols starts `typescript-language-server` as its peer and the
+/// Vue server's `tsserver/request` round-trips are forwarded to it
+/// instead of answered null — the hybrid mode nvim-lspconfig's
+/// `vue_ls` uses. A deadlock on the round-trip would only surface as
+/// the request timeout, so the query must finish well inside it.
+#[tokio::test]
+#[ignore = "requires @vue/language-server, typescript-language-server and @vue/typescript-plugin; set VUE_LANGUAGE_SERVER_BIN, TS_LANGUAGE_SERVER_BIN and VUE_TS_PLUGIN"]
+async fn definitions_list_the_sfc_symbols_with_a_forwarding_peer() {
+    let (Ok(vue_bin), Ok(ts_bin), Ok(plugin)) = (
+        std::env::var("VUE_LANGUAGE_SERVER_BIN"),
+        std::env::var("TS_LANGUAGE_SERVER_BIN"),
+        std::env::var("VUE_TS_PLUGIN"),
+    ) else {
+        eprintln!(
+            "skipping: VUE_LANGUAGE_SERVER_BIN, TS_LANGUAGE_SERVER_BIN or VUE_TS_PLUGIN is not set"
+        );
+        return;
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(
+        dir.path().join("package.json"),
+        "{\"name\":\"smoke\",\"version\":\"1.0.0\"}",
+    )
+    .unwrap();
+    // The peer's adapter finds the plugin by walking up from the
+    // root, so the fixture carries it the way a real Vue project does.
+    let plugin_link = dir.path().join("node_modules/@vue/typescript-plugin");
+    std::fs::create_dir_all(plugin_link.parent().unwrap()).unwrap();
+    std::os::unix::fs::symlink(&plugin, &plugin_link).unwrap();
+    let component = dir.path().join("src/Component.vue");
+    std::fs::create_dir_all(component.parent().unwrap()).unwrap();
+    std::fs::write(
+        &component,
+        "<template>\n  <div>{{ msg }}</div>\n</template>\n\n<script setup lang=\"ts\">\nconst msg: string = \"hello\";\n</script>\n",
+    )
+    .unwrap();
+
+    let config: HashMap<String, LSPConfig> = [
+        (
+            "vue-language-server".to_string(),
+            LSPConfig {
+                cmd: vec!["node".to_string(), vue_bin, "--stdio".to_string()],
+                file_extensions: vec!["vue".to_string()],
+                root_markers: vec!["package.json".to_string()],
+                language_ids: HashMap::new(),
+            },
+        ),
+        (
+            "typescript-language-server".to_string(),
+            LSPConfig {
+                cmd: vec![ts_bin, "--stdio".to_string()],
+                file_extensions: vec!["ts".to_string(), "js".to_string()],
+                root_markers: vec!["package.json".to_string()],
+                language_ids: [("vue".to_string(), "vue".to_string())].into(),
+            },
+        ),
+    ]
+    .into();
+    let timeouts = LspTimeouts {
+        startup_secs: 30.0,
+        request_secs: 10.0,
+    };
+    let mut client = LSPClient::new(config, timeouts, dir.path());
+    let started = Instant::now();
+    let definitions = client
+        .definitions_in_file(component.as_path(), None)
+        .await
+        .unwrap();
+    assert!(
+        started.elapsed().as_secs() < 10,
+        "the query took {:?} — the tsserver round-trip was not forwarded",
+        started.elapsed()
+    );
+    let names: Vec<_> = definitions
+        .iter()
+        .filter_map(|d| d.name.as_deref())
+        .collect();
+    assert!(names.contains(&"template"), "got {names:?}");
+    assert!(names.contains(&"msg"), "got {names:?}");
+
+    client.shutdown().await;
+}
+
 /// A Vue project fixture: a counter composable and an SFC importing
 /// it, with `@vue/typescript-plugin` symlinked into the project's
 /// `node_modules` as a real Vue project's carries it. Returns the

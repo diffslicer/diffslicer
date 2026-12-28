@@ -86,6 +86,7 @@ value_request!(WorkspaceSymbol, "workspace/symbol");
 value_request!(Definition, "textDocument/definition");
 value_request!(References, "textDocument/references");
 value_request!(Hover, "textDocument/hover");
+value_request!(ExecuteCommand, "workspace/executeCommand");
 
 value_notification!(Initialized, "initialized");
 value_notification!(DidOpen, "textDocument/didOpen");
@@ -404,6 +405,26 @@ impl LspProcess {
         self.send_request::<Hover>(
             self.timeouts.request_timeout(),
             position_params(uri, line, character),
+        )
+        .await
+    }
+
+    /// `workspace/executeCommand` for `command` with `arguments`, as the
+    /// raw JSON answer. typescript-language-server's
+    /// `typescript.tsserverRequest` rides here: a Volar-based server
+    /// forwards its tsserver commands through it.
+    ///
+    /// # Errors
+    ///
+    /// As [`Self::document_symbol`].
+    pub async fn execute_command(
+        &self,
+        command: &str,
+        arguments: Value,
+    ) -> DiffslicerResult<Value> {
+        self.send_request::<ExecuteCommand>(
+            self.timeouts.request_timeout(),
+            json!({ "command": command, "arguments": arguments }),
         )
         .await
     }

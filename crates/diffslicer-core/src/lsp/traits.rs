@@ -1,7 +1,9 @@
 use std::{
+    collections::HashMap,
     future::Future,
     path::{Path, PathBuf},
     pin::Pin,
+    sync::Arc,
 };
 
 use async_lsp::AnyNotification;
@@ -33,13 +35,41 @@ pub trait ServerAdapter {
         None
     }
 
+    /// The file extensions this server answers position queries
+    /// (`textDocument/definition`, `references`, `hover`) for, when
+    /// that set differs from the `file_extensions` its document-symbol
+    /// listing follows. `Some` is authoritative: the client asks this
+    /// server about a position query exactly when the file's extension
+    /// is in the list, and not otherwise — an empty list means it
+    /// never serves position queries at all. The default, `None`,
+    /// keeps position queries on the configured `file_extensions`, as
+    /// document symbols do.
+    fn position_query_extensions(&self) -> Option<&'static [&'static str]> {
+        None
+    }
+
+    /// Config keys of servers this one proxies requests to, started
+    /// alongside it for the same root before its responder runs —
+    /// `vue-language-server` forwards its tsserver commands to
+    /// `typescript-language-server`. A peer that is not configured, or
+    /// fails to start, is simply absent from the `peers` map handed to
+    /// [`Self::notify`]; the adapter answers without it. The default
+    /// names no peers.
+    fn peer_servers(&self) -> &'static [&'static str] {
+        &[]
+    }
+
     /// One notification the server sent: answer what it blocks on,
     /// ignore the rest — `vue-language-server`'s tsserver round-trips
-    /// ride here. The default ignores everything.
+    /// ride here, forwarded to a peer started for the same root.
+    /// `process` is this server's own process; `peers` maps each
+    /// started [`Self::peer_servers`] config key to its process. The
+    /// default ignores everything.
     fn notify<'a>(
         &'a self,
         _notification: &'a AnyNotification,
         _process: &'a LspProcess,
+        _peers: &'a HashMap<String, Arc<LspProcess>>,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async {})
     }
