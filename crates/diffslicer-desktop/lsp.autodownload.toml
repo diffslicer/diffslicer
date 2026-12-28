@@ -264,8 +264,9 @@ version = "6.1.0"
 # along as a dependency too: the TypeScript server loads it for `.vue`
 # definition, reference, and hover queries. The Vue server itself
 # blocks every query until the client answers its `tsserver/request`
-# round-trips; diffslicer answers them with null, keeping it on its
-# tsconfig-less language service — structural queries work.
+# round-trips; diffslicer forwards them to the TypeScript server as
+# its peer (hybrid mode), answering with null only when no peer is
+# running or the forward fails — structural queries work either way.
 [[lsp_autodownload.npm]]
 name = "vue-language-server"
 package = "@vue/language-server"

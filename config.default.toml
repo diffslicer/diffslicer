@@ -141,22 +141,23 @@ file_extensions = ["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx"]
 root_markers = ["package.json", "jsconfig.json", "tsconfig.json", ".git"]
 # The server identifies a file's dialect by languageId, not extension:
 # the raw extensions (tsx, jsx, …) are not valid ids, so each maps to
-# the one the server expects. `vue` joins them for position queries on
-# `.vue` files: diffslicer asks this server — with `@vue/typescript-plugin`
-# loaded into its tsserver — for definitions, references, and hover on
-# SFCs, because the Vue language server below registers no TypeScript
+# the one the server expects. `vue` joins them: this server is the only
+# one diffslicer asks for position queries (definitions, references,
+# hover) on `.vue` files, with `@vue/typescript-plugin` loaded into its
+# tsserver — the Vue language server below registers no TypeScript
 # semantic plugin and answers those empty. The plugin is found in the
 # project's `node_modules`, falling back to diffslicer's managed npm
 # install; without it, `.vue` position queries stand empty as before.
 language_ids = { js = "javascript", mjs = "javascript", cjs = "javascript", jsx = "javascriptreact", ts = "typescript", mts = "typescript", cts = "typescript", tsx = "typescriptreact", vue = "vue" }
 
-# Vue SFCs. `--stdio` is not optional — the server refuses to start
-# without it. It proxies tsserver commands to the client and blocks until
-# they are answered; diffslicer answers them with null (no tsserver runs
-# here), which keeps the server on its tsconfig-less language service:
-# structural queries (document symbols) work, TypeScript-dependent ones
-# — definition, references, hover — go through the TypeScript server
-# above instead.
+# Vue SFCs, for structural queries only. `--stdio` is not optional —
+# the server refuses to start without it. It proxies tsserver commands
+# to the client and blocks until they are answered; diffslicer forwards
+# them to the TypeScript server above (started as its peer, hybrid
+# mode) and answers with null only when no peer is running or the
+# forward fails. The TypeScript-dependent queries — definition,
+# references, hover — go through the TypeScript server directly,
+# whose plugin's `documentSymbol` for `.vue` files comes back empty.
 [lsp.vue-language-server]
 cmd = ["vue-language-server", "--stdio"]
 file_extensions = ["vue"]

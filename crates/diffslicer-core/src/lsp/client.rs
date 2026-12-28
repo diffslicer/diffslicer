@@ -72,6 +72,11 @@ pub struct LSPClient {
     /// SHA-256 of the text last synced, per (server, document) — unchanged
     /// files are never pushed to a server twice.
     doc_states: HashMap<(ServerId, Uri), Vec<u8>>,
+    /// Peer server ids started alongside each server, by its id — the
+    /// documents synced to a server are mirrored to its peers, which
+    /// proxy to them (a `tsserver/request` only answers once the peer
+    /// has seen the file).
+    peers_of: HashMap<ServerId, Vec<ServerId>>,
     /// The responder tasks of the started servers — server-specific
     /// round-trips the generic plumbing cannot answer itself (the
     /// tsserver one for now). Each holds its server alive, so both
@@ -79,6 +84,10 @@ pub struct LSPClient {
     /// servers they answer for.
     responders: Vec<tokio::task::JoinHandle<()>>,
     next_server_id: usize,
+    /// Server names currently being started, outermost first — the
+    /// recursion guard for an adapter's `peer_servers`: a peer already
+    /// on this stack is not started again from inside itself.
+    starting: Vec<String>,
 }
 
 impl LSPClient {
@@ -92,10 +101,12 @@ impl LSPClient {
             servers: HashMap::new(),
             capabilities: HashMap::new(),
             doc_states: HashMap::new(),
+            peers_of: HashMap::new(),
             responders: Vec::new(),
             project: project.to_path_buf(),
             checkout: None,
             next_server_id: 0,
+            starting: Vec::new(),
         }
     }
 
@@ -147,9 +158,11 @@ impl LSPClient {
             let Ok(resolved) = self.resolve_path(file) else {
                 continue;
             };
-            // Position queries carry a fallback the symbol listing
-            // does not — a `.vue` file prewarms the TypeScript server
-            // too, so its project loads before the first jump.
+            // Position queries may route a file to a different server
+            // than its symbol listing does (an adapter's
+            // `position_query_extensions`), so prewarm by position
+            // routing: every server a first jump would start is
+            // already loaded.
             for name in self.position_server_names_for_file(file) {
                 let Some(config) = self.config.get(name.as_str()) else {
                     continue;
@@ -406,6 +419,7 @@ impl LSPClient {
         // Fresh servers start empty: make sure every document is re-sent,
         // and the capabilities of the dead processes go with them.
         self.doc_states.clear();
+        self.peers_of.clear();
         self.capabilities.clear();
     }
 
@@ -430,13 +444,7 @@ impl LSPClient {
         let mut names: Vec<String> = self
             .config
             .iter()
-            .filter(|(_, config)| {
-                config
-                    .file_extensions
-                    .iter()
-                    // Configs may list extensions with or without the dot.
-                    .any(|ext| ext.trim_start_matches('.') == extension)
-            })
+            .filter(|(_, config)| claims_extension(config, extension))
             .map(|(name, _)| name.clone())
             .collect();
         names.sort();
@@ -450,30 +458,32 @@ impl LSPClient {
     }
 
     /// The servers a position query (`go_to_definition`, `find_references`,
-    /// `hover`) asks about `file`: the extension's own servers, plus —
-    /// for `.vue` files — `typescript-language-server` when configured.
-    ///
-    /// `@vue/language-server` registers no TypeScript semantic plugin, so
-    /// its definition, reference, and hover answers for a Vue SFC stand
-    /// empty however well it lists the file's symbols; tsserver loaded
-    /// with `@vue/typescript-plugin` answers them through the virtual
-    /// files it generates for the SFC. The fallback joins position
-    /// queries only: `definitions_in_file` stays with the Vue server,
-    /// whose symbol list the TypeScript plugin's would duplicate.
+    /// `hover`) asks about `file`. An adapter may route position queries
+    /// differently from the document-symbol listing — see
+    /// [`ServerAdapter::position_query_extensions`]; servers nobody
+    /// claims answer for the extensions their config lists.
     fn position_server_names_for_file(&self, file: &Path) -> Vec<String> {
-        let mut names = self.server_names_for_file(file);
-        let is_vue = file
-            .extension()
-            .and_then(OsStr::to_str)
-            .is_some_and(|extension| extension.eq_ignore_ascii_case("vue"));
-        if is_vue
-            && self.config.contains_key("typescript-language-server")
-            && !names
-                .iter()
-                .any(|name| name == "typescript-language-server")
-        {
-            names.push("typescript-language-server".to_string());
-        }
+        let Some(extension) = file.extension().and_then(OsStr::to_str) else {
+            return Vec::new();
+        };
+        let mut names: Vec<String> = self
+            .config
+            .iter()
+            .filter(|(name, config)| {
+                adapter_for(name)
+                    .and_then(ServerAdapter::position_query_extensions)
+                    .map_or_else(
+                        || claims_extension(config, extension),
+                        |extensions| {
+                            extensions
+                                .iter()
+                                .any(|ext| ext.eq_ignore_ascii_case(extension))
+                        },
+                    )
+            })
+            .map(|(name, _)| name.clone())
+            .collect();
+        names.sort();
         names
     }
 
@@ -497,7 +507,8 @@ impl LSPClient {
         file: &Path,
         observer: Option<&dyn SplitObserver>,
     ) -> DiffslicerResult<ServerId> {
-        let Some(config) = self.config.get(name) else {
+        // Owned, so a peer start below may borrow `self` again.
+        let Some(config) = self.config.get(name).cloned() else {
             return Err(DiffslicerError::LSPError(format!(
                 "no configuration for LSP server '{name}'"
             )));
@@ -516,9 +527,12 @@ impl LSPClient {
         // it expects answers to, and any `initializationOptions` the
         // handshake should carry.
         let adapter = adapter_for(name);
+        if let Some(adapter) = adapter {
+            self.start_peers(name, adapter, file, observer).await;
+        }
         let mut process_config = build_process_config(
             &server_id,
-            config,
+            &config,
             &root,
             &self.timeouts,
             adapter.and_then(|adapter| {
@@ -571,6 +585,15 @@ impl LSPClient {
             .await?;
         let process = Arc::new(process);
 
+        // The peers started above, by config key — the responder's
+        // adapter forwards its round-trips to them.
+        let (peer_ids, peers) = adapter.map_or((Vec::new(), HashMap::new()), |adapter| {
+            self.peer_processes(adapter, file)
+        });
+        if !peer_ids.is_empty() {
+            self.peers_of.insert(server_id.clone(), peer_ids);
+        }
+
         // Feed the adapter every notification its server sends: the
         // adapter answers what the server blocks on. A failing notify
         // simply means the server is gone and nothing arrives anymore.
@@ -578,7 +601,7 @@ impl LSPClient {
             let process = Arc::clone(&process);
             let responder = tokio::spawn(async move {
                 while let Some(notification) = notification_rx.recv().await {
-                    adapter.notify(&notification, &process).await;
+                    adapter.notify(&notification, &process, &peers).await;
                 }
             });
             self.responders.push(responder);
@@ -609,6 +632,63 @@ impl LSPClient {
             .insert(server_id.clone(), Arc::clone(&process));
         self.servers.insert(key, server_id.clone());
         Ok(server_id)
+    }
+
+    /// Start the peers `adapter` proxies to, before `name` itself, so
+    /// its responder finds them running when the first round-trip
+    /// arrives. A peer that is not configured, is already starting
+    /// (a proxy cycle), or fails to start only degrades the proxy:
+    /// the adapter answers without it.
+    async fn start_peers(
+        &mut self,
+        name: &str,
+        adapter: &(dyn ServerAdapter + Sync),
+        file: &Path,
+        observer: Option<&dyn SplitObserver>,
+    ) {
+        self.starting.push(name.to_string());
+        for peer in adapter.peer_servers() {
+            if *peer != name
+                && !self.starting.iter().any(|seen| seen == peer)
+                && self.config.contains_key(*peer)
+                // Boxed: the recursive call must not inline its
+                // future into this one.
+                && let Err(err) = Box::pin(self.server_for(peer, file, observer)).await
+            {
+                tracing::warn!(
+                    "cannot start peer server '{peer}' for '{name}' — continuing without it: {err}"
+                );
+            }
+        }
+        self.starting.retain(|seen| seen != name);
+    }
+
+    /// The started peers of `adapter` for `file`: their server ids,
+    /// and the processes by config key for the responder.
+    fn peer_processes(
+        &self,
+        adapter: &(dyn ServerAdapter + Sync),
+        file: &Path,
+    ) -> (Vec<ServerId>, HashMap<String, Arc<LspProcess>>) {
+        let mut ids = Vec::new();
+        let mut processes = HashMap::new();
+        for peer in adapter.peer_servers() {
+            let Some(root) = self
+                .config
+                .get(*peer)
+                .map(|config| find_root(file, &self.project, &config.root_markers))
+            else {
+                continue;
+            };
+            let Some(server_id) = self.servers.get(&((*peer).to_string(), root)) else {
+                continue;
+            };
+            if let Some(process) = self.processes.get(server_id) {
+                ids.push(server_id.clone());
+                processes.insert((*peer).to_string(), Arc::clone(process));
+            }
+        }
+        (ids, processes)
     }
 
     /// The running process `server_id` names.
@@ -913,8 +993,30 @@ impl LSPClient {
     }
 
     /// Push `text` for `path` to server `server_id` unless it is
-    /// unchanged since the last sync.
+    /// unchanged since the last sync, mirroring it to the server's
+    /// peers: a proxy round-trip only answers once the peer has seen
+    /// the file, exactly as a client only forwards for attached
+    /// buffers. A peer that cannot take the document only degrades
+    /// the proxy — the main server still gets its text.
     fn sync_text(
+        &mut self,
+        server_id: &str,
+        path: &Path,
+        language_id: &str,
+        text: &str,
+    ) -> DiffslicerResult<()> {
+        self.sync_text_to(server_id, path, language_id, text)?;
+        for peer_id in self.peers_of.get(server_id).cloned().unwrap_or_default() {
+            if let Err(err) = self.sync_text_to(&peer_id, path, language_id, text) {
+                tracing::warn!("cannot sync {} to peer {peer_id}: {err}", path.display());
+            }
+        }
+        Ok(())
+    }
+
+    /// Push `text` for `path` to one server, unless unchanged since
+    /// the last sync.
+    fn sync_text_to(
         &mut self,
         server_id: &str,
         path: &Path,
@@ -1018,6 +1120,15 @@ impl Drop for LSPClient {
         // a drop running anywhere — the same call `shutdown` makes.
         self.abort_responders();
     }
+}
+
+/// Whether `config` lists `extension` among its file extensions.
+/// Configs may list extensions with or without the dot.
+fn claims_extension(config: &LSPConfig, extension: &str) -> bool {
+    config
+        .file_extensions
+        .iter()
+        .any(|ext| ext.trim_start_matches('.') == extension)
 }
 
 /// The adapter claiming server `name` — its `[lsp.<name>]` config key —
@@ -1374,13 +1485,17 @@ mod tests {
     }
 
     #[test]
-    fn vue_position_queries_fall_back_to_the_typescript_server() {
+    fn position_queries_follow_the_adapters_not_the_extension() {
         let mk = |cmd: &str, exts: &[&str]| LSPConfig {
             cmd: vec![cmd.to_string()],
             file_extensions: exts.iter().map(ToString::to_string).collect(),
             root_markers: vec![],
             language_ids: HashMap::new(),
         };
+        // The TypeScript entry claims only `ts`/`js` by extension;
+        // its adapter's position-query list is what routes `.vue`
+        // position queries to it, and the Vue adapter's empty list
+        // keeps the Vue server out of position queries entirely.
         let config: HashMap<String, LSPConfig> = [
             (
                 "vue-language-server".to_string(),
@@ -1393,24 +1508,41 @@ mod tests {
         ]
         .into();
         let client = LSPClient::new(config, LspTimeouts::default(), Path::new("."));
-        // A `.vue` position query joins the TypeScript server, which
-        // answers it through the Vue tsserver plugin.
         assert_eq!(
             client.position_server_names_for_file(Path::new("App.vue")),
-            vec![
-                "vue-language-server".to_string(),
-                "typescript-language-server".to_string()
-            ]
+            vec!["typescript-language-server".to_string()]
         );
-        // The symbol listing stays with the Vue server alone.
+        // The symbol listing still follows `file_extensions` alone.
         assert_eq!(
             client.server_names_for_file(Path::new("App.vue")),
             vec!["vue-language-server".to_string()]
         );
-        // Other extensions never pick up the fallback.
+        // Other extensions route through their adapter's list too.
         assert_eq!(
             client.position_server_names_for_file(Path::new("main.ts")),
             vec!["typescript-language-server".to_string()]
+        );
+        assert_eq!(
+            client.position_server_names_for_file(Path::new("main.tsx")),
+            vec!["typescript-language-server".to_string()]
+        );
+
+        // Without a TypeScript server, no position server answers
+        // for `.vue` — the Vue adapter declares position queries
+        // out of its scope rather than answering them empty.
+        let config: HashMap<String, LSPConfig> = [(
+            "vue-language-server".to_string(),
+            mk("vue-language-server", &["vue"]),
+        )]
+        .into();
+        let client = LSPClient::new(config, LspTimeouts::default(), Path::new("."));
+        assert_eq!(
+            client.position_server_names_for_file(Path::new("App.vue")),
+            Vec::<String>::new()
+        );
+        assert_eq!(
+            client.server_names_for_file(Path::new("App.vue")),
+            vec!["vue-language-server".to_string()]
         );
     }
 

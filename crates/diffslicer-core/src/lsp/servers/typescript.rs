@@ -34,6 +34,15 @@ use crate::{
 pub struct TypeScript;
 
 impl ServerAdapter for TypeScript {
+    fn position_query_extensions(&self) -> Option<&'static [&'static str]> {
+        // The dialects its `file_extensions` list, plus `vue`: with
+        // `@vue/typescript-plugin` loaded, tsserver answers SFC
+        // position queries through the virtual files it generates.
+        // Document symbols stay on the Vue server — the plugin's
+        // `documentSymbol` for a `.vue` file comes back empty.
+        Some(&["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "vue"])
+    }
+
     fn initialization_options(&self, cx: &ServerContext<'_>) -> Option<serde_json::Value> {
         let plugin = cx
             .root_in_checkout()
@@ -341,6 +350,14 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         std::fs::write(dir.join("index.js"), "").unwrap();
         dir
+    }
+
+    #[test]
+    fn position_queries_cover_the_dialects_and_vue() {
+        let extensions = TypeScript.position_query_extensions().unwrap();
+        for ext in ["js", "mjs", "cjs", "jsx", "ts", "mts", "cts", "tsx", "vue"] {
+            assert!(extensions.contains(&ext), "missing `{ext}`");
+        }
     }
 
     #[test]
