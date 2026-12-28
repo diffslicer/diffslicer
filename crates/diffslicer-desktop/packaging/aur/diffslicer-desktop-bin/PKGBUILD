@@ -8,7 +8,7 @@ pkgver=0.1.0
 pkgrel=1
 pkgdesc="Desktop front-end for diffslicer — review and refine AI-assisted code changes in git repositories"
 arch=('x86_64')
-url="https://github.com/s3rius/diffslicer"
+url="https://github.com/diffslicer/diffslicer"
 license=('MIT')
 # This package and the -git one install the same files (binary, desktop
 # entry, icons) and cannot coexist.
@@ -29,7 +29,7 @@ depends=('bzip2' 'gcc-libs' 'git' 'libxcb' 'libxkbcommon' 'libxkbcommon-x11' 'xz
 # the two is enough; desktop systems ship both.
 optdepends=('vulkan-icd-loader: Vulkan loader for wgpu rendering'
   'mesa: OpenGL fallback driver for wgpu rendering')
-source=("https://github.com/s3rius/diffslicer/releases/download/$pkgver/diffslicer-desktop-$pkgver-x86_64.tar.gz")
+source=("https://github.com/diffslicer/diffslicer/releases/download/$pkgver/diffslicer-desktop-$pkgver-x86_64.tar.gz")
 # Filled in with the real digest by the release workflow's aur-sync job on
 # the AUR copy after every release; this in-repo template stays SKIP.
 sha256sums=('SKIP')

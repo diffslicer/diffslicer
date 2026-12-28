@@ -10,7 +10,7 @@ pkgver=r0.g0000000
 pkgrel=1
 pkgdesc="Desktop front-end for diffslicer — review and refine AI-assisted code changes in git repositories"
 arch=('x86_64')
-url="https://github.com/s3rius/diffslicer"
+url="https://github.com/diffslicer/diffslicer"
 license=('MIT')
 # This package and the -bin one install the same files (binary, desktop
 # entry, icons) and cannot coexist.

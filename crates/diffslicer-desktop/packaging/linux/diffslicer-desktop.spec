@@ -15,7 +15,7 @@ Version:        %{diffslicer_version}
 Release:        1%{?dist}
 Summary:        Desktop front-end for diffslicer
 License:        MIT
-URL:            https://github.com/s3rius/diffslicer
+URL:            https://github.com/diffslicer/diffslicer
 
 # The linked libraries, mapped to package names. Whatever else the binary
 # NEEDs — the bzip2 and xz libraries, glibc — rpm's dependency generator

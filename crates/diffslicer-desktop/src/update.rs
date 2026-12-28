@@ -1,5 +1,5 @@
 //! The update check and the guided install: the running version
-//! against the newest GitHub release of `s3rius/diffslicer`, and — when
+//! against the newest GitHub release of `diffslicer/diffslicer`, and — when
 //! the install site is the app's own to write — the replacement of the
 //! app in place.
 //!
@@ -40,7 +40,7 @@ use serde::{Deserialize, Serialize};
 
 /// The repository the check reads and the install updates: diffslicer's
 /// own.
-const REPO_API_URL: &str = "https://api.github.com/repos/s3rius/diffslicer/releases/latest";
+const REPO_API_URL: &str = "https://api.github.com/repos/diffslicer/diffslicer/releases/latest";
 /// How long a cached check stands before the next one goes to the
 /// wire. A day: the startup check then costs at most one API call per
 /// day, well inside GitHub's unauthenticated rate limit.
@@ -1037,7 +1037,7 @@ mod tests {
         match classify(
             "0.1.0",
             "0.2.0",
-            "https://github.com/s3rius/diffslicer/releases/tag/0.2.0",
+            "https://github.com/diffslicer/diffslicer/releases/tag/0.2.0",
         ) {
             CheckOutcome::Available {
                 latest,

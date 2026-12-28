@@ -41,7 +41,7 @@ Currently it's not possible, however the split functionality is available as a l
 
 You can see all availalbe artifacts at releases page:
 
-https://github.com/s3rius/diffslicer/releases/latest
+https://github.com/diffslicer/diffslicer/releases/latest
 
 Available artifacts:
 
@@ -63,15 +63,15 @@ paru -S diffslicer-desktop-git
 ### Scoop (windows)
 
 ```
-scoop bucket add https://github.com/s3rius/scoop-diffslicer.git
+scoop bucket add https://github.com/diffslicer/scoop-diffslicer.git
 scoop install diffslicer
 ```
 
 ### Homebrew (macos)
 
 ```bash
-brew tap s3rius/diffslicer
-brew install --cask s3rius/diffslicer/diffslicer
+brew tap diffslicer/diffslicer
+brew install --cask diffslicer/diffslicer/diffslicer
 ```
 
 The first launch might be blocked because of missing signature. To fix that you need to run:

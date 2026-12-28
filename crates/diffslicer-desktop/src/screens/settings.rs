@@ -2256,14 +2256,16 @@ mod tests {
             UpdateView::UpToDate,
             UpdateView::Available {
                 latest: "0.2.0".to_owned(),
-                release_url: "https://github.com/s3rius/diffslicer/releases/tag/0.2.0".to_owned(),
+                release_url: "https://github.com/diffslicer/diffslicer/releases/tag/0.2.0"
+                    .to_owned(),
                 target: InstallTarget::Binary(std::path::PathBuf::from(
                     "/home/u/.local/bin/diffslicer-desktop",
                 )),
             },
             UpdateView::Available {
                 latest: "0.2.0".to_owned(),
-                release_url: "https://github.com/s3rius/diffslicer/releases/tag/0.2.0".to_owned(),
+                release_url: "https://github.com/diffslicer/diffslicer/releases/tag/0.2.0"
+                    .to_owned(),
                 target: InstallTarget::Managed,
             },
             UpdateView::Installing {
