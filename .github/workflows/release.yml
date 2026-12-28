@@ -360,17 +360,15 @@ jobs:
   # (diffslicer/homebrew-diffslicer) rather than this one — the same split as the
   # AUR packages above. The tap must exist beforehand (a README is
   # enough; actions/checkout refuses an empty repo). Pushes as the
-  # workload-federated GitHub App instead of a stored deploy key: the
-  # app needs the DEPLOY_APP_CLIENT_ID variable, contents: write on the tap,
-  # and a workload federation policy trusting this workflow's release
-  # runs.
+  # GitHub App instead of a stored deploy key: the app needs the
+  # DEPLOY_APP_CLIENT_ID variable, the DEPLOY_APP_SECRET_KEY secret,
+  # and contents: write on the tap.
   brew-sync:
     name: Publish cask to the Homebrew tap
     needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -402,13 +400,14 @@ jobs:
           grep -qF "$intel_sha" "$cask"
           grep -qF "version \"${{ github.ref_name }}\"" "$cask"
 
-      # Exchange the OIDC token for a short-lived installation token
-      # scoped to the tap only (contents: write) — no stored private
-      # key or deploy key.
+      # Mint a short-lived installation token from the app's private
+      # key, scoped to the tap only (contents: write) — no stored
+      # deploy key.
       - id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.DEPLOY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOY_APP_SECRET_KEY }}
           owner: diffslicer
           repositories: homebrew-diffslicer
           permission-contents: write
@@ -446,17 +445,16 @@ jobs:
   # one — the same split as the AUR packages and the Homebrew tap above.
   # The bucket must exist beforehand (a README is enough;
   # actions/checkout refuses an empty repo). Pushes as the
-  # workload-federated GitHub App instead of a stored deploy key: the
-  # app needs the DEPLOY_APP_CLIENT_ID variable, contents: write on the bucket,
-  # and a workload federation policy trusting this workflow's release
-  # runs. Edit the template in this repo, never the bucket's copy.
+  # GitHub App instead of a stored deploy key: the app needs the
+  # DEPLOY_APP_CLIENT_ID variable, the DEPLOY_APP_SECRET_KEY secret,
+  # and contents: write on the bucket. Edit the template in this repo,
+  # never the bucket's copy.
   scoop-sync:
     name: Publish manifest to the Scoop bucket
     needs: release
     runs-on: ubuntu-latest
     permissions:
       contents: read
-      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -489,13 +487,14 @@ jobs:
           ! grep -qF '{hash}' "$manifest"
           python3 -m json.tool "$manifest" > /dev/null
 
-      # Exchange the OIDC token for a short-lived installation token
-      # scoped to the bucket only (contents: write) — no stored private
-      # key or deploy key.
+      # Mint a short-lived installation token from the app's private
+      # key, scoped to the bucket only (contents: write) — no stored
+      # deploy key.
       - id: app-token
         uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
         with:
           client-id: ${{ vars.DEPLOY_APP_CLIENT_ID }}
+          private-key: ${{ secrets.DEPLOY_APP_SECRET_KEY }}
           owner: diffslicer
           repositories: scoop-diffslicer
           permission-contents: write
