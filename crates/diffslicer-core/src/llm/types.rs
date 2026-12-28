@@ -48,6 +48,7 @@ the complete grouping again.
 ";
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
 pub struct GroupedPatch {
     pub(crate) hunks: Vec<u32>,
     pub(crate) test_hunks: Vec<u32>,
@@ -55,6 +56,7 @@ pub struct GroupedPatch {
 }
 
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
+#[schemars(deny_unknown_fields)]
 pub struct GroupResponse {
     pub(crate) patches: Vec<GroupedPatch>,
 }
