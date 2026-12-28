@@ -359,12 +359,18 @@ jobs:
   # the zip digests only exist now, and the tap lives in its own repo
   # (diffslicer/homebrew-diffslicer) rather than this one — the same split as the
   # AUR packages above. The tap must exist beforehand (a README is
-  # enough; actions/checkout refuses an empty repo). Needs its deploy key
-  # (write access) as the HOMEBREW_TAP_SSH_KEY secret.
+  # enough; actions/checkout refuses an empty repo). Pushes as the
+  # workload-federated GitHub App instead of a stored deploy key: the
+  # app needs the DEPLOY_APP_CLIENT_ID variable, contents: write on the tap,
+  # and a workload federation policy trusting this workflow's release
+  # runs.
   brew-sync:
     name: Publish cask to the Homebrew tap
     needs: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -396,12 +402,24 @@ jobs:
           grep -qF "$intel_sha" "$cask"
           grep -qF "version \"${{ github.ref_name }}\"" "$cask"
 
-      # The tap repo, over its deploy key: checkout lands the key in the
-      # local git config, so the commit step's push authenticates with it.
+      # Exchange the OIDC token for a short-lived installation token
+      # scoped to the tap only (contents: write) — no stored private
+      # key or deploy key.
+      - id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.DEPLOY_APP_CLIENT_ID }}
+          owner: diffslicer
+          repositories: homebrew-diffslicer
+          permission-contents: write
+
+      # The tap repo, checked out as the app: checkout persists the
+      # token in the local git config, so the commit step's push
+      # authenticates with it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: diffslicer/homebrew-diffslicer
-          ssh-key: ${{ secrets.HOMEBREW_TAP_SSH_KEY }}
+          token: ${{ steps.app-token.outputs.token }}
           path: tap
 
       - name: Place the stamped cask in the tap
@@ -427,13 +445,18 @@ jobs:
   # lives in its own repo (diffslicer/scoop-diffslicer) rather than this
   # one — the same split as the AUR packages and the Homebrew tap above.
   # The bucket must exist beforehand (a README is enough;
-  # actions/checkout refuses an empty repo). Needs its deploy key (write
-  # access) as the SCOOP_BUCKET_SSH_KEY secret. Edit the template in
-  # this repo, never the bucket's copy.
+  # actions/checkout refuses an empty repo). Pushes as the
+  # workload-federated GitHub App instead of a stored deploy key: the
+  # app needs the DEPLOY_APP_CLIENT_ID variable, contents: write on the bucket,
+  # and a workload federation policy trusting this workflow's release
+  # runs. Edit the template in this repo, never the bucket's copy.
   scoop-sync:
     name: Publish manifest to the Scoop bucket
     needs: release
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -466,13 +489,24 @@ jobs:
           ! grep -qF '{hash}' "$manifest"
           python3 -m json.tool "$manifest" > /dev/null
 
-      # The bucket repo, over its deploy key: checkout lands the key in
-      # the local git config, so the commit step's push authenticates
-      # with it.
+      # Exchange the OIDC token for a short-lived installation token
+      # scoped to the bucket only (contents: write) — no stored private
+      # key or deploy key.
+      - id: app-token
+        uses: actions/create-github-app-token@acaece7d8da19e4b5d04e168913c70a76932682e # v3.5.0
+        with:
+          client-id: ${{ vars.DEPLOY_APP_CLIENT_ID }}
+          owner: diffslicer
+          repositories: scoop-diffslicer
+          permission-contents: write
+
+      # The bucket repo, checked out as the app: checkout persists the
+      # token in the local git config, so the commit step's push
+      # authenticates with it.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: diffslicer/scoop-diffslicer
-          ssh-key: ${{ secrets.SCOOP_BUCKET_SSH_KEY }}
+          token: ${{ steps.app-token.outputs.token }}
           path: scoop-bucket
 
       - name: Place the stamped manifest in the bucket
