@@ -15,6 +15,16 @@ pub enum DiffslicerError {
     LSPContentModified(String),
     #[error("LLM calling error: {0}")]
     RigError(#[from] Box<StructuredOutputError>),
+    /// The `codex` backend failed: the binary is missing, it exited
+    /// non-zero (not signed in, no subscription quota, …), or its
+    /// final message was not the expected grouping.
+    #[error("Codex error: {0}")]
+    Codex(String),
+    /// The `claude` (Claude Code) backend failed: the binary is
+    /// missing, it exited non-zero, or its result was not the
+    /// expected grouping.
+    #[error("Claude Code error: {0}")]
+    ClaudeCode(String),
     #[error("IO Error: {0}")]
     IOError(#[from] std::io::Error),
     #[error("Git error: {0}")]

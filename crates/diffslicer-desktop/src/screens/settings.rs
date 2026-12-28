@@ -8,7 +8,10 @@
 
 use std::collections::HashMap;
 
-use diffslicer_core::config::{ContextMode, DiffslicerConfig, LLMApiType, LSPConfig};
+use diffslicer_core::config::{
+    APIConfig, BackendConfig, ClaudeCodeConfig, CodexConfig, ContextMode, DiffslicerConfig,
+    LLMApiType, LLMConfig, LSPConfig,
+};
 use futures::{StreamExt as _, channel::oneshot};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, Render, SharedString, WeakEntity, Window,
@@ -16,7 +19,7 @@ use gpui_kit::{
         ActiveTheme as _, IconName, Sizable as _,
         button::{Button, ButtonVariants as _},
         h_flex,
-        input::{Input, InputState},
+        input::{Input, InputEvent, InputState},
         setting::{
             NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,
             Settings, SettingsState,
@@ -29,7 +32,7 @@ use gpui_kit::{
     rems,
 };
 use rig::completion::Effort as Reasoning;
-use secrecy::ExposeSecret as _;
+use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::{
     app::{DiffslicerApp, Toast},
@@ -44,21 +47,24 @@ use crate::{
 /// them to the config file. The screen outlives its place on the stack,
 /// so unsaved edits survive navigation.
 pub struct LlmForm {
-    pub api_type: LLMApiType,
-    pub reasoning: Reasoning,
-    pub base_url: String,
-    pub model: String,
+    /// The backend being edited: each variant carries exactly the
+    /// fields its transport has, so the page shows only those.
+    pub backend: BackendConfig,
     pub context_mode: ContextMode,
 }
 
 impl LlmForm {
     fn from_config(config: &DiffslicerConfig) -> Self {
         Self {
-            api_type: config.llm.api_type,
-            reasoning: config.llm.reasoning,
-            base_url: config.llm.base_url.clone(),
-            model: config.llm.model.clone(),
+            backend: config.llm.backend.clone(),
             context_mode: config.llm.context_mode,
+        }
+    }
+
+    fn to_llm_config(&self) -> LLMConfig {
+        LLMConfig {
+            backend: self.backend.clone(),
+            context_mode: self.context_mode,
         }
     }
 }
@@ -66,11 +72,16 @@ impl LlmForm {
 /// The provider and reasoning options the dropdowns offer, in menu
 /// order: (variant, label). The dropdown round-trips the variant's
 /// config spelling ([`api_type_str`] / [`reasoning_str`]).
-const API_TYPE_OPTIONS: [(LLMApiType, &str); 2] = [
+const API_TYPE_OPTIONS: [(LLMApiType, &str); 4] = [
     (LLMApiType::OpenAI, "OpenAI"),
     // The core's spelling is `Anthropic` (sic) — the serde name is
     // `"anthropic"`, the same one `config.default.toml` ships.
     (LLMApiType::Anthropic, "Anthropic"),
+    // The Muse, signed in with a ChatGPT subscription: no API
+    // key or credits.
+    (LLMApiType::Codex, "Codex (ChatGPT subscription)"),
+    // Claude Code, signed in with a Claude subscription.
+    (LLMApiType::ClaudeCode, "Claude Code (subscription)"),
 ];
 const REASONING_OPTIONS: [(Reasoning, &str); 6] = [
     (Reasoning::Minimal, "Minimal"),
@@ -91,13 +102,93 @@ const fn api_type_str(api_type: LLMApiType) -> &'static str {
     match api_type {
         LLMApiType::OpenAI => "openai",
         LLMApiType::Anthropic => "anthropic",
+        LLMApiType::Codex => "codex",
+        LLMApiType::ClaudeCode => "claude-code",
     }
 }
 
 fn api_type_from(spelling: &str) -> LLMApiType {
     match spelling {
         "anthropic" => LLMApiType::Anthropic,
+        "codex" => LLMApiType::Codex,
+        "claude-code" => LLMApiType::ClaudeCode,
         _ => LLMApiType::OpenAI,
+    }
+}
+
+/// Pick a backend family: swap in a fresh variant of that family,
+/// carrying the reasoning level over. The previous variant's fields
+/// are dropped — the page only ever shows the current one's.
+/// `form_dropdown`'s write signature takes the spelling by value.
+#[allow(clippy::needless_pass_by_value)]
+fn set_form_api_type(form: &mut LlmForm, spelling: String) {
+    let reasoning = form.backend.reasoning();
+    let api_config = |variant: LLMApiType| {
+        let config = APIConfig {
+            base_url: String::new(),
+            api_key: SecretString::from(""),
+            model: String::new(),
+            reasoning,
+            temperature: None,
+        };
+        match variant {
+            LLMApiType::OpenAI => BackendConfig::OpenAI(config),
+            _ => BackendConfig::Anthropic(config),
+        }
+    };
+    form.backend = match api_type_from(&spelling) {
+        LLMApiType::OpenAI | LLMApiType::Anthropic => api_config(api_type_from(&spelling)),
+        LLMApiType::Codex => BackendConfig::Codex(CodexConfig {
+            cmd: Vec::new(),
+            model: String::new(),
+            reasoning,
+            profile: None,
+        }),
+        LLMApiType::ClaudeCode => BackendConfig::ClaudeCode(ClaudeCodeConfig {
+            cmd: Vec::new(),
+            model: String::new(),
+            reasoning,
+            settings: None,
+        }),
+    };
+}
+
+fn form_model(form: &LlmForm) -> String {
+    form.backend.model().to_owned()
+}
+
+fn set_form_model(form: &mut LlmForm, val: String) {
+    form.backend.set_model(val);
+}
+
+fn form_base_url(form: &LlmForm) -> String {
+    form.backend
+        .api_config()
+        .map_or_else(String::new, |api| api.base_url.clone())
+}
+
+fn set_form_base_url(form: &mut LlmForm, val: String) {
+    if let Some(api) = form.backend.api_config_mut() {
+        api.base_url = val;
+    }
+}
+
+/// The CLI backends' session setting — codex's `profile`, Claude
+/// Code's `settings` file — as plain text, empty for "unset".
+fn form_cli_session(form: &LlmForm) -> String {
+    match &form.backend {
+        BackendConfig::Codex(codex) => codex.profile.clone().unwrap_or_default(),
+        BackendConfig::ClaudeCode(claude) => claude.settings.clone().unwrap_or_default(),
+        _ => String::new(),
+    }
+}
+
+fn set_form_cli_session(form: &mut LlmForm, val: String) {
+    let val = (!val.is_empty()).then_some(val);
+    match &mut form.backend {
+        BackendConfig::Codex(codex) => codex.profile = val,
+        BackendConfig::ClaudeCode(claude) => claude.settings = val,
+        _ => {}
     }
 }
 
@@ -347,7 +438,12 @@ impl SettingsScreen {
         let warmup_form = LspWarmupForm::from_config(config);
         let api_key = cx.new(|cx| {
             let mut input = InputState::new(window, cx).masked(true);
-            input.set_value(config.llm.api_key.expose_secret().to_owned(), window, cx);
+            let seeded = config
+                .llm
+                .backend
+                .api_config()
+                .map_or_else(String::new, |api| api.api_key.expose_secret().to_owned());
+            input.set_value(seeded, window, cx);
             input
         });
         // The GitHub sign-in stands (or does not) in its own store —
@@ -420,11 +516,12 @@ impl SettingsScreen {
     /// checks), write the `[llm]` section, then let the root reload the
     /// config and re-check the gate.
     pub fn save_llm(&self, cx: &mut Context<Self>) {
-        let base_url = self.llm_form.base_url.clone();
-        let model = self.llm_form.model.clone();
-        let api_key = self.api_key.read(cx).value().to_string();
+        let mut llm = self.llm_form.to_llm_config();
+        if let Some(api) = llm.backend.api_config_mut() {
+            api.api_key = SecretString::from(self.api_key.read(cx).value().to_string());
+        }
 
-        let missing = config::missing_llm_fields(&base_url, &api_key, &model);
+        let missing = config::missing_llm_fields(&llm);
         if !missing.is_empty() {
             crate::app::toast(
                 self.weak.as_ref(),
@@ -440,15 +537,7 @@ impl SettingsScreen {
         }
 
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
-            if let Err(err) = config::save_llm(
-                &root.config_path,
-                self.llm_form.api_type,
-                &base_url,
-                self.llm_form.reasoning,
-                &api_key,
-                &model,
-                self.llm_form.context_mode,
-            ) {
+            if let Err(err) = config::save_llm(&root.config_path, &llm) {
                 root.notify(Toast::Error, format!("cannot save the config: {err}"), cx);
                 return;
             }
@@ -823,6 +912,7 @@ impl Render for SettingsScreen {
                         .pages(vec![
                             llm_page(
                                 self.weak_self.as_ref(),
+                                self.llm_form.backend.api_type(),
                                 &self.api_key,
                                 config_path,
                                 gate_status,
@@ -839,17 +929,19 @@ impl Render for SettingsScreen {
 }
 
 /// The LLM configuration page: the provider, reasoning level, and
-/// context mode, the connection fields with the config file and gate
-/// status below them, and the Save row. The form's values stay pending
-/// until Save writes them to the config file.
+/// context mode, then the fields the chosen backend actually has —
+/// base URL and API key only for the HTTP providers, the model (and
+/// nothing else) for the subscription CLIs — with the config file
+/// and gate status below them, and the Save row. The form's values
+/// stay pending until Save writes them to the config file.
 fn llm_page(
     weak_self: Option<&WeakEntity<SettingsScreen>>,
+    api_type: LLMApiType,
     api_key: &Entity<InputState>,
     config_path: String,
     gate_status: String,
     cx: &Context<SettingsScreen>,
 ) -> SettingPage {
-    let muted = cx.theme().muted_foreground;
     SettingPage::new("LLM configuration")
         .icon(IconName::Bot)
         .default_open(true)
@@ -860,18 +952,22 @@ fn llm_page(
                     form_dropdown(
                         weak_self,
                         option_pairs(&API_TYPE_OPTIONS, api_type_str),
-                        |form| api_type_str(form.api_type).into(),
-                        |form, val| form.api_type = api_type_from(&val),
+                        |form| api_type_str(form.backend.api_type()).into(),
+                        set_form_api_type,
                     ),
                 )
-                .description("The API family the endpoint speaks."),
+                .description(
+                    "The backend that groups hunks. Codex and Claude Code run \
+                     through their tools' subscription sign-ins — no API key \
+                     or credits.",
+                ),
                 SettingItem::new(
                     "Reasoning level",
                     form_dropdown(
                         weak_self,
                         option_pairs(&REASONING_OPTIONS, reasoning_str),
-                        |form| reasoning_str(form.reasoning).into(),
-                        |form, val| form.reasoning = reasoning_from(&val),
+                        |form| reasoning_str(form.backend.reasoning()).into(),
+                        |form, val| form.backend.set_reasoning(reasoning_from(&val)),
                     ),
                 )
                 .description("How much the model reasons before answering."),
@@ -889,45 +985,92 @@ fn llm_page(
                      symbols (minimal), or the diff lines as well (full).",
                 ),
             ]),
-            SettingGroup::new()
-                .title("Connection")
-                .items(vec![
-                    SettingItem::new(
-                        "Base URL",
-                        form_input(
-                            weak_self,
-                            |form| form.base_url.clone(),
-                            |form, val| form.base_url = val,
-                        ),
-                    )
-                    .description("The endpoint's root URL."),
-                    SettingItem::new(
-                        "Model",
-                        form_input(
-                            weak_self,
-                            |form| form.model.clone(),
-                            |form, val| {
-                                form.model = val;
-                            },
-                        ),
-                    )
-                    .description("The model to run reviews with."),
-                    SettingItem::new("API key", masked_field(api_key))
-                        .description("The credential sent to the endpoint."),
-                ])
-                .footer(move |_window, _cx| {
-                    v_flex()
-                        .gap_1()
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(muted)
-                                .child(format!("Config file: {config_path}")),
-                        )
-                        .child(div().text_sm().text_color(muted).child(gate_status.clone()))
-                }),
+            backend_group(weak_self, api_type, api_key, config_path, gate_status, cx),
             SettingGroup::new().item(save_item(weak_self)),
         ])
+}
+
+fn backend_group(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    api_type: LLMApiType,
+    api_key: &Entity<InputState>,
+    config_path: String,
+    gate_status: String,
+    cx: &Context<SettingsScreen>,
+) -> SettingGroup {
+    let muted = cx.theme().muted_foreground;
+    let cli = matches!(api_type, LLMApiType::Codex | LLMApiType::ClaudeCode);
+    let mut items = vec![
+        SettingItem::new(
+            "Model",
+            form_text_field(weak_self, "llm-model", form_model, set_form_model),
+        )
+        .description(if cli {
+            "The model to run reviews with \u{2014} leave empty for the tool's own default."
+        } else {
+            "The model to run reviews with."
+        }),
+    ];
+    match api_type {
+        LLMApiType::OpenAI | LLMApiType::Anthropic => {
+            items.insert(
+                0,
+                SettingItem::new(
+                    "Base URL",
+                    form_text_field(weak_self, "llm-base-url", form_base_url, set_form_base_url),
+                )
+                .description("The endpoint's root URL."),
+            );
+            items.push(
+                SettingItem::new("API key", masked_field(api_key))
+                    .description("The credential sent to the endpoint."),
+            );
+        }
+        LLMApiType::Codex => items.push(
+            SettingItem::new(
+                "Profile",
+                form_text_field(
+                    weak_self,
+                    "llm-profile",
+                    form_cli_session,
+                    set_form_cli_session,
+                ),
+            )
+            .description(
+                "A codex profile (-p <profile>): a ~/.codex/<profile>.config.toml \
+                 layered over the base config. Leave empty for the base config.",
+            ),
+        ),
+        LLMApiType::ClaudeCode => items.push(
+            SettingItem::new(
+                "Settings file",
+                form_text_field(
+                    weak_self,
+                    "llm-settings",
+                    form_cli_session,
+                    set_form_cli_session,
+                ),
+            )
+            .description(
+                "A --settings file for Claude Code \u{2014} e.g. one pointing it at a \
+                 third-party gateway. Leave empty for the default settings.",
+            ),
+        ),
+    }
+    SettingGroup::new()
+        .title(if cli { "Model" } else { "Connection" })
+        .items(items)
+        .footer(move |_window, _cx| {
+            v_flex()
+                .gap_1()
+                .child(
+                    div()
+                        .text_sm()
+                        .text_color(muted)
+                        .child(format!("Config file: {config_path}")),
+                )
+                .child(div().text_sm().text_color(muted).child(gate_status.clone()))
+        })
 }
 
 /// The language-servers page: the timeouts, the readiness-warmup knobs,
@@ -1844,28 +1987,64 @@ fn form_dropdown(
     )
 }
 
-/// An input over one of the LLM form's string fields. The set stays
-/// quiet: the input repaints itself, and Save reads the pending value.
-fn form_input(
+/// The input state behind a [`form_text_field`]: the widget and the
+/// subscription feeding keystrokes into the form.
+struct FormInputState {
+    input: Entity<InputState>,
+    _subscription: gpui::Subscription,
+}
+
+/// A text input over one of the LLM form's string fields, keyed by a
+/// stable field name. `SettingField::input` keys its state by
+/// page/group/item position and captures the write closure on first
+/// render, so a field that moves when the provider changes — Model
+/// is item 1 for the HTTP backends, item 0 for the CLIs — inherits
+/// another field's input and writer: typing a path in the Settings
+/// file field landed in the Model field. This renders its own keyed
+/// state instead, so each field keeps its input and its writer.
+fn form_text_field(
     weak_self: Option<&WeakEntity<SettingsScreen>>,
+    key: &'static str,
     read: fn(&LlmForm) -> String,
     write: fn(&mut LlmForm, String),
 ) -> SettingField<SharedString> {
     let weak_read = weak_self.cloned();
     let weak_write = weak_self.cloned();
-    SettingField::input(
-        move |cx: &gpui_kit::App| {
-            entity::read_weak(weak_read.as_ref(), cx, |screen| {
-                read(&screen.llm_form).into()
-            })
-            .unwrap_or_default()
-        },
-        move |val: SharedString, cx: &mut gpui_kit::App| {
-            entity::with_weak(weak_write.as_ref(), cx, |screen, _cx| {
-                write(&mut screen.llm_form, val.to_string());
-            });
-        },
-    )
+    SettingField::render(move |_options, window, cx: &mut gpui::App| {
+        let value: SharedString = entity::read_weak(weak_read.as_ref(), cx, |screen| {
+            read(&screen.llm_form).into()
+        })
+        .unwrap_or_default();
+        let weak_write = weak_write.clone();
+        let state = window.use_keyed_state(key, cx, {
+            let value = value.clone();
+            move |window, cx| {
+                let input = cx.new(|cx| InputState::new(window, cx).default_value(value));
+                let subscription = cx.subscribe(&input, move |_, input, event: &InputEvent, cx| {
+                    if matches!(event, InputEvent::Change) {
+                        let val = input.read(cx).value().to_string();
+                        entity::with_weak(weak_write.as_ref(), cx, |screen, _cx| {
+                            write(&mut screen.llm_form, val);
+                        });
+                    }
+                });
+                FormInputState {
+                    input,
+                    _subscription: subscription,
+                }
+            }
+        });
+        // Sync the displayed value when the form changed underneath
+        // it — picking a provider resets the backend to fresh fields.
+        state.update(cx, |state, cx| {
+            if state.input.read(cx).value() != value {
+                state.input.update(cx, |input, cx| {
+                    input.set_value(value.clone(), window, cx);
+                });
+            }
+        });
+        Input::new(&state.read(cx).input).w(rems(16.))
+    })
 }
 
 /// A masked input field: the built-in input cannot mask, so it renders

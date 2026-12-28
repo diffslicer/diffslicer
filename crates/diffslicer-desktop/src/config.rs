@@ -10,8 +10,7 @@ use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use diffslicer_core::config::{ContextMode, DiffslicerConfig, LLMApiType};
-use rig::completion::Effort as Reasoning;
+use diffslicer_core::config::{DiffslicerConfig, LLMConfig};
 use secrecy::{ExposeSecret, SecretString};
 
 /// The default template, embedded from the CLI's crate root — one source
@@ -160,20 +159,26 @@ pub fn defaults() -> DiffslicerConfig {
 }
 
 /// Env overrides: each non-empty `DIFFSLICER_LLM_*` wins over the file.
+/// Endpoint fields only reach the HTTP backends; the model override
+/// reaches every backend.
 fn apply_overrides(
     config: &mut DiffslicerConfig,
     api_key: Option<String>,
     base_url: Option<String>,
     model: Option<String>,
 ) {
-    if let Some(api_key) = api_key.filter(|value| !value.is_empty()) {
-        config.llm.api_key = SecretString::from(api_key);
+    if let Some(api_key) = api_key.filter(|value| !value.is_empty())
+        && let Some(api) = config.llm.backend.api_config_mut()
+    {
+        api.api_key = SecretString::from(api_key);
     }
-    if let Some(base_url) = base_url.filter(|value| !value.is_empty()) {
-        config.llm.base_url = base_url;
+    if let Some(base_url) = base_url.filter(|value| !value.is_empty())
+        && let Some(api) = config.llm.backend.api_config_mut()
+    {
+        api.base_url = base_url;
     }
     if let Some(model) = model.filter(|value| !value.is_empty()) {
-        config.llm.model = model;
+        config.llm.backend.set_model(model);
     }
 }
 
@@ -206,45 +211,39 @@ fn generate_default(path: &Path) {
 /// gate holds the app in Settings until they are filled. Both the gate
 /// and the settings form's Save validate through this one list.
 pub fn missing_fields(config: &DiffslicerConfig) -> Vec<String> {
-    missing_llm_fields(
-        &config.llm.base_url,
-        config.llm.api_key.expose_secret(),
-        &config.llm.model,
-    )
+    missing_llm_fields(&config.llm)
 }
 
 /// The LLM fields a configuration needs to be complete: all three
-/// non-empty, in the order the notifications list them.
-pub fn missing_llm_fields(base_url: &str, api_key: &str, model: &str) -> Vec<String> {
+/// non-empty, in the order the notifications list them. The CLI
+/// backends need none of them — their tools' own sign-ins are the
+/// credential, and an empty model stands for the tool's own default.
+pub fn missing_llm_fields(llm: &LLMConfig) -> Vec<String> {
+    let Some(api) = llm.backend.api_config() else {
+        return Vec::new();
+    };
     let mut missing = Vec::new();
-    if base_url.is_empty() {
+    if api.base_url.is_empty() {
         missing.push("base_url".to_owned());
     }
-    if api_key.is_empty() {
+    if api.api_key.expose_secret().is_empty() {
         missing.push("api_key".to_owned());
     }
-    if model.is_empty() {
+    if api.model.is_empty() {
         missing.push("model".to_owned());
     }
     missing
 }
 
-/// Persist the LLM section: parse the existing document, rewrite only the
-/// `[llm]` keys, serialize the whole thing back. The `[[lsp]]` entries and
-/// every other section ride through untouched. A missing file gets the
-/// embedded template first. Env overrides are *not* written — they stay a
-/// per-run affair; the file records what the user typed. The write is
-/// atomic — a temp file renamed over the target — so an interrupted save
-/// never leaves a truncated config behind.
-pub fn save_llm(
-    path: &Path,
-    api_type: LLMApiType,
-    base_url: &str,
-    reasoning: Reasoning,
-    api_key: &str,
-    model: &str,
-    context_mode: ContextMode,
-) -> Result<(), ConfigError> {
+/// Persist the LLM section: parse the existing document, replace its
+/// `[llm]` table with the serialized config, serialize the whole thing
+/// back. The `[[lsp]]` entries and every other section ride through
+/// untouched. A missing file gets the embedded template first. Env
+/// overrides are *not* written — they stay a per-run affair; the file
+/// records what the user typed. The write is atomic — a temp file
+/// renamed over the target — so an interrupted save never leaves a
+/// truncated config behind.
+pub fn save_llm(path: &Path, llm: &LLMConfig) -> Result<(), ConfigError> {
     if !path.exists() {
         generate_default(path);
     }
@@ -256,28 +255,13 @@ pub fn save_llm(
         path: path.to_path_buf(),
         source,
     })?;
-    // A non-table `llm` entry is replaced wholesale — there is nothing
-    // sensible to merge into.
-    let llm = document
-        .entry("llm")
-        .or_insert_with(|| toml::Value::Table(toml::Table::new()));
-    if !llm.is_table() {
-        *llm = toml::Value::Table(toml::Table::new());
-    }
-    let Some(llm) = llm.as_table_mut() else {
-        unreachable!("the entry was just normalized to a table")
-    };
-    // The enums serialize to exactly the TOML spellings the loader reads
-    // back — no hand-rolled strings here.
-    let api_type = toml_value(&api_type, path)?;
-    let reasoning = toml_value(&reasoning, path)?;
-    let context_mode = toml_value(&context_mode, path)?;
-    llm.insert("api_type".to_owned(), api_type);
-    llm.insert("base_url".to_owned(), toml::Value::from(base_url));
-    llm.insert("reasoning".to_owned(), reasoning);
-    llm.insert("api_key".to_owned(), toml::Value::from(api_key));
-    llm.insert("model".to_owned(), toml::Value::from(model));
-    llm.insert("context_mode".to_owned(), context_mode);
+    // The enums serialize to exactly the TOML spellings the loader
+    // reads back — no hand-rolled strings here.
+    let serialized = toml::Value::try_from(llm).map_err(|err| ConfigError::Write {
+        path: path.to_path_buf(),
+        source: io::Error::other(err),
+    })?;
+    document.insert("llm".to_owned(), serialized);
 
     let serialized = toml::to_string(&document).map_err(|err| ConfigError::Write {
         path: path.to_path_buf(),
@@ -457,16 +441,6 @@ fn string_array(values: &[String]) -> Vec<toml::Value> {
         .collect()
 }
 
-/// Serialize a config enum to its TOML value — the serde rename is the
-/// only spelling that matters, and a failure here would mean the derive
-/// and the loader disagree.
-fn toml_value<T: serde::Serialize>(value: &T, path: &Path) -> Result<toml::Value, ConfigError> {
-    toml::Value::try_from(value).map_err(|err| ConfigError::Write {
-        path: path.to_path_buf(),
-        source: io::Error::other(err),
-    })
-}
-
 /// Write `contents` over `path` atomically: a temp file in the same
 /// directory, renamed over the target — an interrupted write never leaves
 /// a truncated file behind (the same rule the comments file follows).
@@ -494,6 +468,9 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), ConfigError> {
 
 #[cfg(test)]
 mod tests {
+    use diffslicer_core::config::{ContextMode, LLMApiType};
+    use rig::completion::Effort as Reasoning;
+
     use super::*;
 
     #[test]
@@ -508,9 +485,12 @@ mod tests {
     #[test]
     fn env_overrides_win_over_the_file() {
         let mut config = defaults();
-        config.llm.api_key = SecretString::from("file-key");
-        config.llm.base_url = "https://file.example/v1".to_owned();
-        config.llm.model = "file-model".to_owned();
+        {
+            let api = config.llm.backend.api_config_mut().unwrap();
+            api.api_key = SecretString::from("file-key");
+            api.base_url = "https://file.example/v1".to_owned();
+        }
+        config.llm.backend.set_model("file-model".to_owned());
 
         apply_overrides(
             &mut config,
@@ -519,9 +499,10 @@ mod tests {
             Some("env-model".to_owned()),
         );
 
-        assert_eq!(config.llm.api_key.expose_secret(), "env-key");
-        assert_eq!(config.llm.base_url, "https://env.example/v1");
-        assert_eq!(config.llm.model, "env-model");
+        let api = config.llm.backend.api_config().unwrap();
+        assert_eq!(api.api_key.expose_secret(), "env-key");
+        assert_eq!(api.base_url, "https://env.example/v1");
+        assert_eq!(config.llm.backend.model(), "env-model");
     }
 
     #[test]
@@ -538,9 +519,10 @@ mod tests {
         )
         .expect("the minimal config merges");
         // The user's LLM wins…
-        assert_eq!(config.llm.model, "any-lol");
-        assert_eq!(config.llm.base_url, "https://chat.example.stream/v1");
-        assert_eq!(config.llm.reasoning, Reasoning::Low);
+        assert_eq!(config.llm.backend.model(), "any-lol");
+        let api = config.llm.backend.api_config().unwrap();
+        assert_eq!(api.base_url, "https://chat.example.stream/v1");
+        assert_eq!(config.llm.backend.reasoning(), Reasoning::Low);
         // …and the keys the user did not mention keep the template's
         // values — `context_mode` included.
         assert_eq!(config.llm.context_mode, ContextMode::Minimal);
@@ -611,14 +593,41 @@ mod tests {
         assert!(config.lsp.contains_key("rust-analyzer"));
     }
 
+    fn llm_from(toml: &str) -> LLMConfig {
+        // The callers write the section as it appears in a config
+        // file; parse it back as a whole document and take the [llm]
+        // table out.
+        toml::from_str::<DiffslicerConfig>(toml)
+            .expect("the config parses")
+            .llm
+    }
+
     #[test]
     fn missing_llm_fields_lists_every_empty_field() {
         assert!(
-            missing_llm_fields("https://x", "k", "m").is_empty(),
+            missing_llm_fields(&llm_from(
+                "[llm]\napi_type = \"openai\"\nbase_url = \"https://x\"\nreasoning = \"low\"\napi_key = \"k\"\nmodel = \"m\"\n"
+            ))
+            .is_empty(),
             "a complete configuration lists nothing missing"
         );
-        let missing = missing_llm_fields("", "", "");
+        let missing = missing_llm_fields(&llm_from(
+            "[llm]\napi_type = \"openai\"\nreasoning = \"low\"\n",
+        ));
         assert_eq!(missing, vec!["base_url", "api_key", "model"]);
+    }
+
+    #[test]
+    fn a_cli_configuration_needs_no_fields() {
+        for api_type in ["codex", "claude-code"] {
+            assert_eq!(
+                missing_llm_fields(&llm_from(&format!(
+                    "[llm]\napi_type = \"{api_type}\"\nreasoning = \"low\"\n"
+                ))),
+                Vec::<String>::new(),
+                "{api_type} needs no endpoint fields"
+            );
+        }
     }
 
     #[test]
@@ -643,25 +652,31 @@ language_ids = {}
         )
         .expect("writes");
 
-        save_llm(
-            &path,
-            LLMApiType::Anthropic,
-            "https://new.example/v1",
-            Reasoning::High,
-            "new-key",
-            "new-model",
-            ContextMode::Full,
+        let llm = toml::from_str::<DiffslicerConfig>(
+            r#"
+            [llm]
+            api_type = "anthropic"
+            base_url = "https://new.example/v1"
+            reasoning = "high"
+            api_key = "new-key"
+            model = "new-model"
+            context_mode = "full"
+            "#,
         )
-        .expect("saves");
+        .expect("the new [llm] section parses")
+        .llm;
+        save_llm(&path, &llm).expect("saves");
 
         // The file still parses, the `[llm]` section carries the new
         // values, and everything else rode through untouched.
         let raw = fs::read_to_string(&path).expect("reads");
         let config: DiffslicerConfig = toml::from_str(&raw).expect("the saved config parses");
-        assert_eq!(config.llm.api_type, LLMApiType::Anthropic);
-        assert_eq!(config.llm.reasoning, Reasoning::High);
-        assert_eq!(config.llm.base_url, "https://new.example/v1");
-        assert_eq!(config.llm.model, "new-model");
+        assert_eq!(config.llm.backend.api_type(), LLMApiType::Anthropic);
+        assert_eq!(config.llm.backend.reasoning(), Reasoning::High);
+        let api = config.llm.backend.api_config().unwrap();
+        assert_eq!(api.base_url, "https://new.example/v1");
+        assert_eq!(api.model, "new-model");
+        assert_eq!(api.api_key.expose_secret(), "new-key");
         assert_eq!(config.llm.context_mode, ContextMode::Full);
         // The `[lsp.rust-analyzer]` table rides through untouched.
         assert_eq!(
@@ -704,7 +719,7 @@ language_ids = {}
         let config: DiffslicerConfig = toml::from_str(&raw).expect("the saved config parses");
         assert_eq!(config.lsp_timeouts.startup_secs, 0.5);
         assert_eq!(config.lsp_timeouts.request_secs, 0.2);
-        assert_eq!(config.llm.model, "old-model");
+        assert_eq!(config.llm.backend.model(), "old-model");
         assert_eq!(
             config.lsp["rust-analyzer"].cmd,
             ["rust-analyzer".to_owned()]
@@ -764,7 +779,7 @@ language_ids = {}
         assert_eq!(config.lsp_warmup.probe_delay_secs, 0.1);
         assert_eq!(config.lsp_warmup.symbolless_rounds, 4);
         // Everything else rode through.
-        assert_eq!(config.llm.model, "old-model");
+        assert_eq!(config.llm.backend.model(), "old-model");
         assert_eq!(
             config.lsp_timeouts,
             diffslicer_core::config::LspTimeouts::default()
@@ -815,7 +830,7 @@ language_ids = {}
             Some(&"rust".to_owned())
         );
         // The LLM section rode through.
-        assert_eq!(config.llm.model, "old-model");
+        assert_eq!(config.llm.backend.model(), "old-model");
     }
 
     #[test]

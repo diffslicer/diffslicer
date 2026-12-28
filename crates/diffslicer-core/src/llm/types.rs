@@ -1,13 +1,7 @@
-use rig::{
-    AgentBuilder,
-    message::Message,
-    providers::{anthropic::AnthropicConfig, openai::OpenAIConfig},
-};
-use secrecy::ExposeSecret;
+//! The grouping shape every provider is asked for, and the preamble
+//! that states the grouping rules.
 
-use crate::{config::LLMConfig, error::DiffslicerResult};
-
-const PREAMBLE: &str = r"
+pub const PREAMBLE: &str = r"
 You receive a structural summary of a large git diff. Group its hunks into
 patches: each patch must be one coherent change a reviewer can understand
 and approve on its own.
@@ -53,12 +47,6 @@ missing, duplicated, or misordered hunks. Fix every one of them and return
 the complete grouping again.
 ";
 
-#[derive(Clone)]
-pub struct LLMClient {
-    config: LLMConfig,
-    agent: rig::Agent,
-}
-
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize, schemars::JsonSchema)]
 pub struct GroupedPatch {
     pub(crate) hunks: Vec<u32>,
@@ -71,88 +59,9 @@ pub struct GroupResponse {
     pub(crate) patches: Vec<GroupedPatch>,
 }
 
-impl LLMClient {
-    pub fn new(config: LLMConfig) -> Self {
-        let mut agent_builder = match config.api_type {
-            crate::config::LLMApiType::OpenAI => {
-                let model = OpenAIConfig::new(config.api_key.expose_secret())
-                    .with_base_url(&config.base_url)
-                    .client()
-                    .completion(&config.model);
-                AgentBuilder::new(model)
-            }
-            crate::config::LLMApiType::Anthropic => {
-                let model = AnthropicConfig::new(config.api_key.expose_secret())
-                    .with_base_url(&config.base_url)
-                    .client()
-                    .completion(&config.model);
-                AgentBuilder::new(model)
-            }
-        };
-        if let Some(temp) = config.temperature {
-            agent_builder = agent_builder.temperature(temp);
-        }
-        let agent = agent_builder.build();
-        Self { config, agent }
-    }
-
-    /// Group the hunks in `msg` into patches.
-    ///
-    /// `messages` is the conversation so far for *this* split: the
-    /// caller's array, passed in by the caller and extended with the
-    /// exchange this call makes. The client keeps no history of its
-    /// own, so a split never sees another split's diffs or groupings —
-    /// the array starts empty per split and only the attempts inside
-    /// it accumulate.
-    pub async fn group_hunks(
-        &self,
-        msg: impl Into<Message>,
-        messages: &mut Vec<Message>,
-    ) -> DiffslicerResult<GroupResponse> {
-        let resp = self
-            .agent
-            .prompt_typed::<GroupResponse>(msg)
-            .preamble(PREAMBLE)
-            .history(messages.iter())
-            .reasoning(self.config.reasoning)
-            .await?;
-        messages.extend(resp.messages);
-        Ok(resp.output)
-    }
-}
-
 #[cfg(test)]
 mod tests {
-    use secrecy::SecretString;
-
     use super::*;
-    use crate::config::{ContextMode, LLMApiType, LLMConfig};
-
-    fn config(api_type: LLMApiType, temperature: Option<f64>) -> LLMConfig {
-        LLMConfig {
-            api_type,
-            base_url: "http://127.0.0.1:9/v1".to_string(),
-            reasoning: rig::completion::Effort::Low,
-            api_key: SecretString::from("test-key"),
-            model: "test-model".to_string(),
-            temperature,
-            context_mode: ContextMode::default(),
-        }
-    }
-
-    #[test]
-    fn new_builds_agents_for_both_providers_with_or_without_temperature() {
-        // Construction only: no network is touched until `group_hunks`.
-        for (api_type, temperature) in [
-            (LLMApiType::OpenAI, None),
-            (LLMApiType::OpenAI, Some(0.2)),
-            (LLMApiType::Anthropic, None),
-            (LLMApiType::Anthropic, Some(0.0)),
-        ] {
-            let client = LLMClient::new(config(api_type, temperature));
-            assert_eq!(client.config.temperature, temperature);
-        }
-    }
 
     #[test]
     fn group_response_round_trips_through_json() {
