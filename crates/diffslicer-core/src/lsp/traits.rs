@@ -6,7 +6,10 @@ use std::{
 
 use async_lsp::AnyNotification;
 
-use crate::{config::LspWarmup, lsp::process::LspProcess};
+use crate::{
+    config::LspWarmup,
+    lsp::{definitions::Definition, process::LspProcess},
+};
 
 /// What one server implementation knows that the generic client does
 /// not: the environment its process needs, and the private
@@ -57,6 +60,20 @@ pub trait ServerAdapter {
         _warmup: &'a LspWarmup,
     ) -> Pin<Box<dyn Future<Output = ()> + Send + 'a>> {
         Box::pin(async {})
+    }
+
+    /// Rewrite one definition this server answered through a generated
+    /// declaration that names the real target, to a definition of that
+    /// target — a `typeof import(...)` alias line, as Nuxt's
+    /// `components.d.ts` writes every auto-registered component.
+    /// Return `None` to keep the answer as answered. Only the server's
+    /// own adapter rewrites its answers; the generic client asks and
+    /// keeps whatever comes back.
+    fn resolve_definition_alias<'a>(
+        &'a self,
+        _definition: &'a Definition,
+    ) -> Pin<Box<dyn Future<Output = Option<Definition>> + Send + 'a>> {
+        Box::pin(async { None })
     }
 }
 

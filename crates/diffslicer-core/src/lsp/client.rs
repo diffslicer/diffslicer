@@ -756,7 +756,27 @@ impl LSPClient {
             position.line,
             position.character
         );
-        Ok(found)
+        // The server's adapter may rewrite an answer that landed on a
+        // generated declaration naming the real target — Nuxt's
+        // `components.d.ts` alias, for one. Servers without an adapter
+        // (or with one that rewrites nothing) keep their answers as
+        // answered; a rewrite already standing in the list is not
+        // duplicated.
+        let mut resolved: Vec<Definition> = Vec::with_capacity(found.len());
+        for definition in &found {
+            let rewritten = match adapter_for(name) {
+                Some(adapter) => adapter.resolve_definition_alias(definition).await,
+                None => None,
+            };
+            match rewritten {
+                Some(target) if !resolved.iter().any(|seen| seen.uri == target.uri) => {
+                    resolved.push(target);
+                }
+                Some(_) => {}
+                None => resolved.push(definition.clone()),
+            }
+        }
+        Ok(resolved)
     }
 
     /// Sync `file` onto server `name`'s process, then list the references to
