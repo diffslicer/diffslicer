@@ -235,7 +235,7 @@ fn main() {
 /// Install the log subscriber: logs go to stderr. `RUST_LOG` selects the
 /// filter; otherwise diffslicer's own diagnostics run at `info` while
 /// third-party crates stay quiet at `warn` — the same shape the CLI
-/// installs.
+/// installs. Run the app from a terminal to collect them.
 fn init_logging() {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         tracing_subscriber::EnvFilter::new("warn,diffslicer_desktop=info,diffslicer_core=info")

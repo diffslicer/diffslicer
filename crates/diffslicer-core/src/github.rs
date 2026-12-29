@@ -1445,7 +1445,10 @@ impl GithubClient {
             .octo
             ._get_with_headers(url, Some(headers))
             .await
-            .map_err(|err| github_error(&err, complaint))?;
+            .map_err(|err| {
+                tracing::warn!("the GitHub request to {url} failed ({complaint}): {err}");
+                github_error(&err, complaint)
+            })?;
         let status = response.status();
         // The unchanged answer: GitHub says the stored body stands —
         // the parse reads it, no body of its own riding. A 304 the
@@ -1465,12 +1468,14 @@ impl GithubClient {
             // The refusal rides the error map: a rejected sign-in in
             // as many words, any other status naming itself and the
             // complaint.
-            octocrab::map_github_error(response)
-                .await
-                .map_err(|err| github_error(&err, complaint))?;
+            octocrab::map_github_error(response).await.map_err(|err| {
+                tracing::warn!("the GitHub request to {url} failed ({complaint}): {err}");
+                github_error(&err, complaint)
+            })?;
             // The map answers `Err` on every failure — a status that
             // failed and yet answered clean stands the complaint
             // rather than a body.
+            tracing::warn!("the GitHub request to {url} returned {status} ({complaint})");
             return Err(github_status_error(status, ""));
         }
         // The fresh answer: its ETag stands for the next read's ask
@@ -1481,6 +1486,7 @@ impl GithubClient {
             .and_then(|value| value.to_str().ok())
             .map(str::to_owned);
         let body = self.octo.body_to_string(response).await.map_err(|err| {
+            tracing::warn!("the GitHub answer from {url} could not be read: {err}");
             DiffslicerError::GitHub(format!("the GitHub API's answer could not be read: {err}"))
         })?;
         match etag {
@@ -2515,6 +2521,7 @@ fn github_status_error(status: reqwest::StatusCode, message: &str) -> Diffslicer
 /// spelling for an answer that will not parse.
 fn parse_json<T: serde::de::DeserializeOwned>(body: &str, complaint: &str) -> DiffslicerResult<T> {
     serde_json::from_str(body).map_err(|err| {
+        tracing::warn!("the GitHub API's answer {complaint} would not parse: {err}");
         DiffslicerError::GitHub(format!("the GitHub API's answer {complaint}: {err}"))
     })
 }

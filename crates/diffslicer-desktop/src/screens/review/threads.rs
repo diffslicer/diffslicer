@@ -345,6 +345,9 @@ impl ReviewScreen {
         // The jump rides the toast when the comment carries an anchor:
         // the card stands at the range's last line — a single-line
         // comment's range is the line alone.
+        // Built directly, not through `ui::notify` — log it here, the
+        // way the builders log every other notification.
+        tracing::info!("notification: {message}");
         let weak = self.weak_self.clone();
         let path = comment.path.clone();
         let side = match comment.side {

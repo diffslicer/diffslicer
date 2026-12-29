@@ -69,24 +69,27 @@ pub(super) fn run_peek_job(
             character,
             reply,
         } => {
-            let _ = reply.send(Outcome::Peek(runtime.block_on(peek(
-                session.as_mut(),
-                &target,
-                &file,
-                line,
-                character,
-            ))));
+            let outcome = runtime.block_on(peek(session.as_mut(), &target, &file, line, character));
+            if let Err(err) = &outcome {
+                tracing::error!(
+                    "peek at {}:{}:{} failed: {err}",
+                    file.display(),
+                    line,
+                    character
+                );
+            }
+            let _ = reply.send(Outcome::Peek(outcome));
         }
         Job::PeekFile {
             target,
             path,
             reply,
         } => {
-            let _ = reply.send(Outcome::PeekFile(runtime.block_on(peek_file(
-                session.as_mut(),
-                &target,
-                &path,
-            ))));
+            let outcome = runtime.block_on(peek_file(session.as_mut(), &target, &path));
+            if let Err(err) = &outcome {
+                tracing::error!("peek file `{}` failed: {err}", path.display());
+            }
+            let _ = reply.send(Outcome::PeekFile(outcome));
         }
         Job::Hover {
             target,
@@ -95,13 +98,17 @@ pub(super) fn run_peek_job(
             character,
             reply,
         } => {
-            let _ = reply.send(Outcome::Hover(runtime.block_on(hover(
-                session.as_mut(),
-                &target,
-                &file,
-                line,
-                character,
-            ))));
+            let outcome =
+                runtime.block_on(hover(session.as_mut(), &target, &file, line, character));
+            if let Err(err) = &outcome {
+                tracing::error!(
+                    "hover at {}:{}:{} failed: {err}",
+                    file.display(),
+                    line,
+                    character
+                );
+            }
+            let _ = reply.send(Outcome::Hover(outcome));
         }
         _ => unreachable!("only the peek family's jobs arrive"),
     }

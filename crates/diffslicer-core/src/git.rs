@@ -26,13 +26,32 @@ fn git_output(repo: &Path, args: &[&str]) -> DiffslicerResult<std::process::Outp
         .arg(repo)
         .args(args)
         .output()
-        .map_err(|err| DiffslicerError::Git(format!("failed to spawn git: {err}")))
+        .map_err(|err| {
+            // A spawn failure is not a probe miss: git itself is
+            // missing or unrunnable, and every caller fails behind it.
+            tracing::warn!(
+                "cannot spawn git for `{}` (git {}) — is git installed and on PATH?: {err}",
+                repo.display(),
+                args.join(" ")
+            );
+            DiffslicerError::Git(format!("failed to spawn git: {err}"))
+        })
 }
 
 fn git_bytes(repo: &Path, args: &[&str]) -> DiffslicerResult<Vec<u8>> {
     let output = git_output(repo, args)?;
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+        // Debug, not warn: many callers probe (a branch that does not
+        // exist yet, a ref not fetched) and degrade on purpose. The
+        // command, status and stderr stand here for a report when a
+        // caller does surface the failure.
+        tracing::debug!(
+            "`git {}` in `{}` exited {}: {stderr}",
+            args.join(" "),
+            repo.display(),
+            output.status
+        );
         return Err(DiffslicerError::Git(format!(
             "`git {}` failed: {}",
             args.join(" "),
