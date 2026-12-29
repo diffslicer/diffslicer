@@ -322,6 +322,11 @@ pub struct ReviewScreen {
     /// time, the pressed button standing the spinner while its sibling
     /// stands down. See [`PrAction`].
     pr_action: Option<PrAction>,
+    /// The files the last review's trial merge of the head into the
+    /// base conflicted on — empty for a clean merge, for every other
+    /// target, and while no review has landed yet. While non-empty the
+    /// merge button stands disabled under the warning naming them.
+    merge_conflicts: Vec<String>,
     /// The overview sheet's comment box — the conversation comment's
     /// text. The box stands up once at the sheet's first open and is
     /// kept across opens: a draft survives the sheet's close.
@@ -399,6 +404,7 @@ impl ReviewScreen {
             review_body: None,
             publishing: false,
             pr_action: None,
+            merge_conflicts: Vec::new(),
             // The overview sheet's comment box stands up at the
             // sheet's first open.
             overview_comment_input: None,
@@ -2025,6 +2031,35 @@ mod tests {
             cx.update(|_window, cx| screen.read(cx).pr_action).is_none(),
             "the disposition's answer stands the buttons back up"
         );
+    }
+
+    /// A conflicted pull request's merge never rides: the button's
+    /// disable stands behind a guard in the handler itself, so a
+    /// merge press with conflicts standing posts nothing — while the
+    /// close still goes out.
+    #[gpui_kit::test]
+    fn a_conflicted_merge_stands_down(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        let display = chunk_display::fixtures::display_patch();
+        let first = chunk_display::fixtures::chunk_patch(10, "TEN");
+        let (screen, cx) =
+            review_over_target(cx, DiffMode::Unified, pr_target(), &display, &[first]);
+        let repo = crate::testutil::repo_with_branches();
+        screen.update(cx, |screen, _| {
+            screen.repo_root = repo.path().to_path_buf();
+            screen.merge_conflicts = vec!["f.txt".to_owned()];
+        });
+        cx.cx.dispatcher.allow_parking();
+        screen.update(cx, |screen, cx| {
+            screen.finalize_pull_request(PrAction::Merge, cx);
+            assert_eq!(screen.pr_action, None, "the conflicted merge never rides");
+            screen.finalize_pull_request(PrAction::Close, cx);
+            assert_eq!(
+                screen.pr_action,
+                Some(PrAction::Close),
+                "the close still goes out"
+            );
+        });
     }
 
     /// The merge's landing takes the trip home: the request has left

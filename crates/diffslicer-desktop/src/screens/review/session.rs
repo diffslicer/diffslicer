@@ -244,6 +244,9 @@ impl ReviewScreen {
     /// the base's fetch — splits at once.
     pub fn start(&mut self, cx: &mut Context<Self>) -> bool {
         self.session.bump_generation();
+        // The trial merge answers again with this dispatch; the old
+        // review's conflicts must not block its merge in the meantime.
+        self.merge_conflicts.clear();
         // The stored comments of this review, read back once its identity
         // is known. The page still shows the spinner — the comments ride
         // the first render of the diff.
@@ -724,6 +727,9 @@ impl ReviewScreen {
         self.session.finish_dispatch();
         match outcome {
             Some(Outcome::Review(Ok(result))) => {
+                // The trial merge's answer rides with the split: the
+                // merge button stands down while conflicts stand.
+                self.merge_conflicts = result.conflicts;
                 // The chunks ride back whole-file already.
                 self.diff_view.set_chunks(Some(result.chunks));
                 // The watcher baselines on the state this result was

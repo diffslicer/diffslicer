@@ -387,6 +387,74 @@ pub fn merge_base(repo: &Path, branch: &str, default_ref: &str) -> DiffslicerRes
     Ok(sha)
 }
 
+/// The files a real merge of `theirs` into `ours` would conflict on,
+/// empty when the merge lands clean.
+///
+/// The trial rides `git merge-tree --write-tree`: the working tree
+/// and the index are untouched, and the exit status carries the
+/// verdict — `0` clean, `1` conflicts (the tree OID, then the
+/// conflicted paths, one per line, then the informational messages).
+/// Any other failure is an error: a mergeability the probe could not
+/// answer is not a clean merge. The callers are the pull-request
+/// reviews: the diff they show is `merge_base` → head, which never
+/// names a conflict — this is the only read that does.
+pub fn merge_conflicts(repo: &Path, ours: &str, theirs: &str) -> DiffslicerResult<Vec<String>> {
+    ensure_ref(ours)?;
+    ensure_ref(theirs)?;
+    let output = git_output(
+        repo,
+        &["merge-tree", "--write-tree", "--name-only", ours, theirs],
+    )?;
+    match output.status.code() {
+        Some(0) => Ok(Vec::new()),
+        Some(1) => {
+            // Exit 1 answers both conflicts and a bad ref — the
+            // conflict answer carries the merged tree's OID on stdout
+            // and the paths after it; a bad ref leaves stdout empty.
+            // Only the OID-headed shape is a conflict verdict.
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            let mut lines = stdout.lines();
+            let Some(tree) = lines.next() else {
+                return Err(merge_tree_failure(&output, ours, theirs));
+            };
+            if !is_tree_oid(tree) {
+                return Err(merge_tree_failure(&output, ours, theirs));
+            }
+            let mut files: Vec<String> = Vec::new();
+            for line in lines {
+                // The conflicted paths stand until the blank line
+                // that opens the informational messages.
+                if line.is_empty() {
+                    break;
+                }
+                if !files.iter().any(|file| file == line) {
+                    files.push(line.to_owned());
+                }
+            }
+            if files.is_empty() {
+                return Err(merge_tree_failure(&output, ours, theirs));
+            }
+            Ok(files)
+        }
+        _code => Err(merge_tree_failure(&output, ours, theirs)),
+    }
+}
+
+/// Whether `line` is a tree OID: 40 hex digits (SHA-1) or 64 (SHA-256).
+fn is_tree_oid(line: &str) -> bool {
+    (line.len() == 40 || line.len() == 64) && line.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+/// The `git merge-tree` failure as a git error, naming the refs and
+/// git's own complaint.
+fn merge_tree_failure(output: &std::process::Output, ours: &str, theirs: &str) -> DiffslicerError {
+    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_owned();
+    DiffslicerError::Git(format!(
+        "`git merge-tree --write-tree {ours} {theirs}` exited {:?}: {stderr}",
+        output.status.code()
+    ))
+}
+
 /// The staged state: how many files are in the index but not yet in
 /// `HEAD`, and by how many lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -1028,6 +1096,54 @@ mod tests {
         let dir = repo_with_branches();
         let default = default_branch_ref(dir.path()).expect("default");
         assert!(merge_base(dir.path(), "main", &default).is_err());
+    }
+
+    /// Divergent edits to the same line: the trial merge names the
+    /// file, and the working tree stands untouched.
+    #[test]
+    fn merge_conflicts_names_the_conflicted_files() {
+        let dir = init_repo();
+        let repo = dir.path();
+        commit(repo, &[("f.txt", "line1\nline2\nline3\n")], "base");
+        run_git(repo, &["checkout", "-qb", "feature"]);
+        commit(repo, &[("f.txt", "line1\nFEATURE\nline3\n")], "feature");
+        run_git(repo, &["checkout", "-q", "main"]);
+        commit(repo, &[("f.txt", "line1\nMAIN\nline3\n")], "main");
+
+        assert_eq!(
+            merge_conflicts(repo, "main", "feature").expect("trial merge"),
+            vec!["f.txt".to_owned()]
+        );
+        // The probe is read-only: HEAD and the checkout stand as left.
+        assert_eq!(head(repo), git(repo, &["rev-parse", "main"]).unwrap());
+    }
+
+    /// Changes on separate lines merge cleanly: no conflict stands.
+    #[test]
+    fn merge_conflicts_is_empty_for_a_clean_merge() {
+        let dir = init_repo();
+        let repo = dir.path();
+        commit(
+            repo,
+            &[("f.txt", "line1\nline2\nline3\n"), ("g.txt", "x\n")],
+            "base",
+        );
+        run_git(repo, &["checkout", "-qb", "feature"]);
+        commit(repo, &[("f.txt", "FEATURE\nline2\nline3\n")], "feature");
+        run_git(repo, &["checkout", "-q", "main"]);
+        commit(repo, &[("f.txt", "line1\nline2\nMAIN\n")], "main");
+
+        assert_eq!(
+            merge_conflicts(repo, "main", "feature").expect("trial merge"),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn merge_conflicts_rejects_unknown_refs() {
+        let dir = repo_with_branches();
+        assert!(merge_conflicts(dir.path(), "no-such-ref", "main").is_err());
+        assert!(merge_conflicts(dir.path(), "main", "-feature").is_err());
     }
 
     #[test]

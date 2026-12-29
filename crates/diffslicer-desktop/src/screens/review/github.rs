@@ -249,6 +249,12 @@ impl ReviewScreen {
         if self.pr_action.is_some() {
             return;
         }
+        // A conflicted head cannot merge: the button stands disabled,
+        // and the guard stands behind it — no merge job ever leaves
+        // for a pull request the trial merge found conflicting.
+        if action == PrAction::Merge && !self.merge_conflicts.is_empty() {
+            return;
+        }
         self.pr_action = Some(action);
         cx.notify();
         let repo = self.repo_root.clone();

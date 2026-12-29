@@ -736,6 +736,11 @@ pub struct ReviewResult {
     /// away from it, while leftovers still stand. `None` for the other
     /// targets and when the read failed at split time.
     pub leftovers: Option<usize>,
+    /// The files a trial merge of the pull request's head into its
+    /// base branch conflicts on — empty for a clean merge and for
+    /// every non-pull-request target. The review screen disables the
+    /// merge button and warns while this stands non-empty.
+    pub conflicts: Vec<String>,
 }
 
 /// What a peek query answered: definitions, or references when the
@@ -1600,8 +1605,16 @@ impl SplitObserver for MpscObserver {
 }
 
 /// What [`review_refs`] answers: the diff's refs, the fingerprint
-/// baseline, the leftover baseline, and the breadcrumb.
-type ReviewRefs = (Option<String>, String, Option<String>, Option<usize>);
+/// baseline, the leftover baseline, the breadcrumb, and — for a pull
+/// request — the files a trial merge of the head into the base
+/// conflicts on (empty otherwise).
+type ReviewRefs = (
+    Option<String>,
+    String,
+    Option<String>,
+    Option<usize>,
+    Vec<String>,
+);
 
 /// The refs, the fingerprint baseline, the leftover baseline, and the
 /// breadcrumb for `target`.
@@ -1640,7 +1653,13 @@ async fn review_refs(
                     None
                 }
             };
-            Ok((Some(merge_base), branch.clone(), fingerprint, None))
+            Ok((
+                Some(merge_base),
+                branch.clone(),
+                fingerprint,
+                None,
+                Vec::new(),
+            ))
         }
         ReviewTarget::WorkingTree => {
             let fingerprint = match git::working_tree_fingerprint(repo) {
@@ -1651,7 +1670,7 @@ async fn review_refs(
                 }
             };
             let leftovers = git::unstaged_file_count(repo).ok();
-            Ok((None, "HEAD".to_owned(), fingerprint, leftovers))
+            Ok((None, "HEAD".to_owned(), fingerprint, leftovers, Vec::new()))
         }
         ReviewTarget::PullRequest {
             number,
@@ -1703,7 +1722,21 @@ async fn review_refs(
                      `{base}`: {err}"
                 )
             })?;
-            Ok((Some(merge_base), head.clone(), Some(head), None))
+            // The trial merge: the diff above never names a conflict,
+            // so ask whether the head would merge into the base as it
+            // stands. Best-effort — a probe that cannot answer leaves
+            // the review standing, the merge button undecided rather
+            // than blocked on a git read that failed.
+            let conflicts = match git::merge_conflicts(repo, &base_ref, &head) {
+                Ok(conflicts) => conflicts,
+                Err(err) => {
+                    tracing::warn!(
+                        "the merge-conflict probe for pull request #{number} could not run: {err}"
+                    );
+                    Vec::new()
+                }
+            };
+            Ok((Some(merge_base), head.clone(), Some(head), None, conflicts))
         }
     }
 }
@@ -1832,7 +1865,7 @@ async fn review(
     // The refs, the fingerprint baseline, and the leftover baseline for
     // the target.
     observer.emit(ReviewProgress::ResolvingRefs);
-    let (from_ref, to_ref, fingerprint, leftovers) =
+    let (from_ref, to_ref, fingerprint, leftovers, conflicts) =
         review_refs(&session.repo, target, &observer).await?;
 
     // The servers this review needs: installed where missing, and
@@ -1901,6 +1934,7 @@ async fn review(
             chunks,
             fingerprint,
             leftovers,
+            conflicts,
         });
     }
     if from_cache {
@@ -1938,6 +1972,7 @@ async fn review(
         chunks,
         fingerprint,
         leftovers,
+        conflicts,
     })
 }
 
@@ -2880,6 +2915,7 @@ mod tests {
             chunks: Vec::new(),
             fingerprint: None,
             leftovers: None,
+            conflicts: Vec::new(),
         }
     }
 
