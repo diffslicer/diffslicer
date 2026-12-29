@@ -337,6 +337,9 @@ pub fn start_check(allow_cache: bool) -> oneshot::Receiver<Result<CheckOutcome, 
                 || Err("the update check cannot start its runtime".to_owned()),
                 |runtime| runtime.block_on(check(allow_cache)),
             );
+            if let Err(err) = &outcome {
+                tracing::warn!("the update check failed: {err}");
+            }
             // A dropped receiver means the app went away mid-flight —
             // the answer has nowhere to land, and the thread is done.
             let _ = tx.send(outcome);
@@ -911,6 +914,9 @@ pub fn start_install(latest: String) -> oneshot::Receiver<Result<String, String>
                 || Err("the update install cannot start its runtime".to_owned()),
                 |runtime| runtime.block_on(install(&latest)),
             );
+            if let Err(err) = &outcome {
+                tracing::error!("installing diffslicer {latest} failed: {err}");
+            }
             let _ = tx.send(outcome);
         })
         .expect("the update-install thread spawns");

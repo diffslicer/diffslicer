@@ -59,11 +59,22 @@ impl LLMClient {
         messages: &mut Vec<Message>,
     ) -> DiffslicerResult<GroupResponse> {
         let msg: Message = msg.into();
-        match &self.provider {
-            Selected::OpenAI(provider) => provider.group_hunks(&msg, messages).await,
-            Selected::Anthropic(provider) => provider.group_hunks(&msg, messages).await,
-            Selected::Codex(provider) => provider.group_hunks(&msg, messages).await,
-            Selected::ClaudeCode(provider) => provider.group_hunks(&msg, messages).await,
+        let (name, result) = match &self.provider {
+            Selected::OpenAI(provider) => ("openai", provider.group_hunks(&msg, messages).await),
+            Selected::Anthropic(provider) => {
+                ("anthropic", provider.group_hunks(&msg, messages).await)
+            }
+            Selected::Codex(provider) => ("codex", provider.group_hunks(&msg, messages).await),
+            Selected::ClaudeCode(provider) => {
+                ("claude-code", provider.group_hunks(&msg, messages).await)
+            }
+        };
+        // The one place every backend's failure funnels through: the
+        // caller retries or toasts, but the log file should carry the
+        // provider and its complaint even when the toast fades.
+        if let Err(err) = &result {
+            tracing::error!("llm grouping via {name} failed: {err}");
         }
+        result
     }
 }

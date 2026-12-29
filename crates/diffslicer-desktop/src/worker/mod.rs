@@ -1079,8 +1079,11 @@ fn review_job(
     notices: &fmpsc::UnboundedSender<Notice>,
     cancel: &CancelToken,
 ) -> Outcome {
-    session.as_mut().map_or_else(
-        || Outcome::Review(Err("no project is open".to_owned())),
+    let outcome = session.as_mut().map_or_else(
+        || {
+            tracing::error!("review for {target:?} failed: no project is open");
+            Outcome::Review(Err("no project is open".to_owned()))
+        },
         |session| {
             review_outcome(runtime.block_on(review_cancellable(
                 cancel,
@@ -1095,7 +1098,18 @@ fn review_job(
                 ),
             )))
         },
-    )
+    );
+    // The UI toasts the failure, but a toast alone leaves no trace:
+    // log the outcome here, at the one place every review ends, so
+    // the log output carries what the screen only flashed.
+    match &outcome {
+        Outcome::Review(Err(err)) => tracing::error!("review for {target:?} failed: {err}"),
+        Outcome::ReviewBlocked { message, base } => {
+            tracing::warn!("review for {target:?} blocked on `{base}`: {message}");
+        }
+        _ => {}
+    }
+    outcome
 }
 
 /// The worker loop: receive a job, drain the inbox down to one job
@@ -1112,7 +1126,8 @@ fn run(rx: &Receiver<Job>) {
 
     while let Ok(job) = rx.recv() {
         let job = next_job(rx, job);
-        tracing::debug!("running {}", job.label());
+        let label = job.label();
+        tracing::debug!("running {label}");
         // The app does not die on a job: a panicked job drops its reply
         // sender with the panicked arm — the UI side resolves the drop
         // to "no outcome", which the generation guard ignores — and the
@@ -1124,7 +1139,9 @@ fn run(rx: &Receiver<Job>) {
         }))
         .is_err()
         {
-            tracing::error!("a worker job panicked — the worker stands");
+            // The label is the only handle on what panicked: without
+            // it a report says "a job panicked" and nothing more.
+            tracing::error!("the worker job `{label}` panicked — the worker stands");
         }
     }
     // Shutdown: the channel closed — stop the servers and drop the
@@ -1237,23 +1254,35 @@ fn dispatch_repo_job(job: Job) {
         Job::StageAll { repo, reply } => {
             // Staging is the repository's own business: `git add -A`
             // runs on the repo path alone.
-            let _ = reply.send(Outcome::Staged(
-                git::stage_all(&repo).map_err(|err| err.to_string()),
-            ));
+            let outcome = git::stage_all(&repo).map_err(|err| err.to_string());
+            if let Err(err) = &outcome {
+                tracing::error!("staging `{}` failed: {err}", repo.display());
+            }
+            let _ = reply.send(Outcome::Staged(outcome));
         }
         Job::RepoFingerprint {
             repo,
             target,
             reply,
         } => {
-            let _ = reply.send(Outcome::Fingerprint(repo_state(&repo, &target)));
+            let outcome = repo_state(&repo, &target);
+            if let Err(err) = &outcome {
+                tracing::error!(
+                    "fingerprint of {target:?} in `{}` failed: {err}",
+                    repo.display()
+                );
+            }
+            let _ = reply.send(Outcome::Fingerprint(outcome));
         }
         Job::FetchPrBase { repo, base, reply } => {
             // The fetch is the repository's own business: `git fetch
             // origin <base>` runs on the repo path alone.
-            let _ = reply.send(Outcome::Fetched(
-                git::fetch_branch(&repo, git::GITHUB_REMOTE, &base).map_err(|err| err.to_string()),
-            ));
+            let outcome =
+                git::fetch_branch(&repo, git::GITHUB_REMOTE, &base).map_err(|err| err.to_string());
+            if let Err(err) = &outcome {
+                tracing::error!("fetching `{base}` into `{}` failed: {err}", repo.display());
+            }
+            let _ = reply.send(Outcome::Fetched(outcome));
         }
         _ => unreachable!("only the session-free jobs arrive"),
     }
@@ -1279,6 +1308,10 @@ fn open_project(
     let repo = match git::repo_root(folder) {
         Ok(repo) => repo,
         Err(err) => {
+            tracing::error!(
+                "cannot open `{}`: not a git repository ({err})",
+                folder.display()
+            );
             return Outcome::Project(Err(format!(
                 "`{}` is not a git repository ({err})",
                 folder.display()
@@ -1287,7 +1320,10 @@ fn open_project(
     };
     let info = match project_info(&repo) {
         Ok(info) => info,
-        Err(err) => return Outcome::Project(Err(err)),
+        Err(err) => {
+            tracing::error!("cannot open `{}`: {err}", repo.display());
+            return Outcome::Project(Err(err));
+        }
     };
     // The previous session's worktree is pruned only when there is
     // nothing live to protect — a fresh session's worktree is about
@@ -1303,7 +1339,13 @@ fn open_project(
     report(OpenProgress::MaterializingWorktree);
     let worktree = match git::worktree_add_detached(&repo, "HEAD") {
         Ok(worktree) => worktree,
-        Err(err) => return Outcome::Project(Err(err.to_string())),
+        Err(err) => {
+            tracing::error!(
+                "cannot open `{}`: cannot create the worktree: {err}",
+                repo.display()
+            );
+            return Outcome::Project(Err(err.to_string()));
+        }
     };
     let built = ProjectSession {
         main: Splitter::new(&repo, config.clone()).with_checkout(repo.clone()),
@@ -1318,6 +1360,11 @@ fn open_project(
         teardown_session(runtime, old);
     }
     *session = Some(built);
+    tracing::info!(
+        "opened project `{}` ({} branches)",
+        info.repo_root.display(),
+        info.branches.len()
+    );
     Outcome::Project(Ok(info))
 }
 

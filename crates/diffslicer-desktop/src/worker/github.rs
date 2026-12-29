@@ -23,6 +23,18 @@ use crate::github_auth::{self, GithubAuth};
 
 use super::{ChecksAnswer, Job, Outcome};
 
+/// Log a GitHub job's failure at the dispatch boundary and hand the
+/// answer back unchanged. The screens toast most of these (and the
+/// toast builder logs them), but several stand silently — the checks
+/// section, the avatar — and a report needs the failure even when the
+/// UI chose quiet.
+fn log_failure<T>(label: &str, result: Result<T, String>) -> Result<T, String> {
+    if let Err(err) = &result {
+        tracing::error!("{label} failed: {err}");
+    }
+    result
+}
+
 /// The GitHub reads and writes: the request's conversation, its
 /// reviews, the threads, the comment box's post, the sign-in's face,
 /// and the publish. Each rides the origin URL and the stored sign-in —
@@ -144,11 +156,14 @@ pub(super) fn dispatch_disposition_job(runtime: &tokio::runtime::Runtime, job: J
             number,
             reply,
         } => {
-            let outcome = runtime.block_on(merge_pull_request(
-                &repo,
-                number,
-                github_auth::default_path().as_deref(),
-            ));
+            let outcome = log_failure(
+                "dispatch_disposition_job",
+                runtime.block_on(merge_pull_request(
+                    &repo,
+                    number,
+                    github_auth::default_path().as_deref(),
+                )),
+            );
             let _ = reply.send(Outcome::PullRequestMerged(outcome));
         }
         Job::ClosePullRequest {
@@ -156,11 +171,14 @@ pub(super) fn dispatch_disposition_job(runtime: &tokio::runtime::Runtime, job: J
             number,
             reply,
         } => {
-            let outcome = runtime.block_on(close_pull_request(
-                &repo,
-                number,
-                github_auth::default_path().as_deref(),
-            ));
+            let outcome = log_failure(
+                "dispatch_disposition_job",
+                runtime.block_on(close_pull_request(
+                    &repo,
+                    number,
+                    github_auth::default_path().as_deref(),
+                )),
+            );
             let _ = reply.send(Outcome::PullRequestClosed(outcome));
         }
         _ => unreachable!("only the disposition's jobs arrive"),
@@ -178,11 +196,14 @@ pub(super) fn dispatch_pull_list_job(
     repo: &std::path::Path,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(fetch_pull_requests(
-        project_open,
-        repo,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "dispatch_pull_list_job",
+        runtime.block_on(fetch_pull_requests(
+            project_open,
+            repo,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::PullRequests(outcome));
 }
 
@@ -232,6 +253,8 @@ fn fetch_checks_job(
     number: u64,
     reply: oneshot::Sender<Outcome>,
 ) {
+    // `fetch_checks` answers with a `ChecksAnswer`, not a `Result`:
+    // each part stands or fails on its own inside it.
     let outcome = runtime.block_on(fetch_checks(
         repo,
         number,
@@ -248,11 +271,14 @@ fn fetch_check_logs_job(
     check: &CheckRun,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(fetch_check_logs(
-        repo,
-        check,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "fetch_check_logs_job",
+        runtime.block_on(fetch_check_logs(
+            repo,
+            check,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::CheckLogs(outcome));
 }
 
@@ -265,11 +291,14 @@ fn approve_workflow_run_job(
     run_id: u64,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(approve_workflow_run(
-        repo,
-        run_id,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "approve_workflow_run_job",
+        runtime.block_on(approve_workflow_run(
+            repo,
+            run_id,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::WorkflowRunApproved(outcome.map(|()| run_id)));
 }
 
@@ -283,12 +312,15 @@ fn rerun_workflow_runs_job(
     failed_only: bool,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(rerun_workflow_runs(
-        repo,
-        check_suite_ids,
-        failed_only,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "rerun_workflow_runs_job",
+        runtime.block_on(rerun_workflow_runs(
+            repo,
+            check_suite_ids,
+            failed_only,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::WorkflowRerun(outcome));
 }
 
@@ -301,11 +333,14 @@ fn fetch_pull_request_discussion_job(
     number: u64,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(fetch_pull_request_discussion(
-        repo,
-        number,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "fetch_pull_request_discussion_job",
+        runtime.block_on(fetch_pull_request_discussion(
+            repo,
+            number,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::PullRequestDiscussion(outcome));
 }
 
@@ -317,11 +352,14 @@ fn fetch_pull_request_reviews_job(
     number: u64,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(fetch_pull_request_reviews(
-        repo,
-        number,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "fetch_pull_request_reviews_job",
+        runtime.block_on(fetch_pull_request_reviews(
+            repo,
+            number,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::PullRequestReviews(outcome));
 }
 
@@ -333,11 +371,14 @@ fn fetch_review_threads_job(
     number: u64,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(fetch_review_threads(
-        repo,
-        number,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "fetch_review_threads_job",
+        runtime.block_on(fetch_review_threads(
+            repo,
+            number,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::ReviewThreads(outcome));
 }
 
@@ -350,11 +391,14 @@ fn resolve_thread_job(
     resolved: bool,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(resolve_thread(
-        github_auth::default_path().as_deref(),
-        thread_id,
-        resolved,
-    ));
+    let outcome = log_failure(
+        "resolve_thread_job",
+        runtime.block_on(resolve_thread(
+            github_auth::default_path().as_deref(),
+            thread_id,
+            resolved,
+        )),
+    );
     let _ = reply.send(Outcome::ThreadResolved(outcome));
 }
 
@@ -368,13 +412,16 @@ fn reply_review_comment_job(
     body: &str,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(reply_review_comment(
-        repo,
-        number,
-        comment_id,
-        body,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "reply_review_comment_job",
+        runtime.block_on(reply_review_comment(
+            repo,
+            number,
+            comment_id,
+            body,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::CommentReplied(outcome));
 }
 
@@ -387,11 +434,14 @@ fn delete_review_comment_job(
     comment_id: u64,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(delete_review_comment(
-        repo,
-        comment_id,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "delete_review_comment_job",
+        runtime.block_on(delete_review_comment(
+            repo,
+            comment_id,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::CommentDeleted(outcome));
 }
 
@@ -405,12 +455,15 @@ fn update_review_comment_job(
     body: &str,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(update_review_comment(
-        repo,
-        comment_id,
-        body,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "update_review_comment_job",
+        runtime.block_on(update_review_comment(
+            repo,
+            comment_id,
+            body,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::CommentUpdated(outcome));
 }
 
@@ -424,12 +477,15 @@ fn post_pull_request_comment_job(
     body: &str,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(post_pull_request_comment(
-        repo,
-        number,
-        body,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "post_pull_request_comment_job",
+        runtime.block_on(post_pull_request_comment(
+            repo,
+            number,
+            body,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::CommentPosted(outcome));
 }
 
@@ -441,11 +497,14 @@ fn delete_conversation_comment_job(
     comment_id: u64,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(delete_conversation_comment(
-        repo,
-        comment_id,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "delete_conversation_comment_job",
+        runtime.block_on(delete_conversation_comment(
+            repo,
+            comment_id,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::CommentDeleted(outcome));
 }
 
@@ -459,12 +518,15 @@ fn update_conversation_comment_job(
     body: &str,
     reply: oneshot::Sender<Outcome>,
 ) {
-    let outcome = runtime.block_on(update_conversation_comment(
-        repo,
-        comment_id,
-        body,
-        github_auth::default_path().as_deref(),
-    ));
+    let outcome = log_failure(
+        "update_conversation_comment_job",
+        runtime.block_on(update_conversation_comment(
+            repo,
+            comment_id,
+            body,
+            github_auth::default_path().as_deref(),
+        )),
+    );
     let _ = reply.send(Outcome::CommentUpdated(outcome));
 }
 
@@ -941,13 +1003,16 @@ pub(super) fn publish_outcome(
     review: Option<(github::ReviewEvent, Option<String>)>,
     comments: &[github::ReviewComment],
 ) -> Outcome {
-    Outcome::Published(runtime.block_on(publish_to_github(
-        repo,
-        github_auth::default_path().as_deref(),
-        number,
-        review,
-        comments,
-    )))
+    Outcome::Published(log_failure(
+        "publish review",
+        runtime.block_on(publish_to_github(
+            repo,
+            github_auth::default_path().as_deref(),
+            number,
+            review,
+            comments,
+        )),
+    ))
 }
 
 /// The review `repo`'s pull request `number` publishes to GitHub: the

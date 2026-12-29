@@ -39,7 +39,8 @@ fn run(rx: &Receiver<Job>) {
         return;
     };
     while let Ok(job) = rx.recv() {
-        tracing::debug!("running {}", job.label());
+        let label = job.label();
+        tracing::debug!("running {label}");
         // The pool does not die on a job: a panicked job drops its
         // reply sender with the panicked arm — the UI side resolves
         // the drop to "no outcome", which the screens' guards ignore —
@@ -49,7 +50,7 @@ fn run(rx: &Receiver<Job>) {
         }))
         .is_err()
         {
-            tracing::error!("a GitHub pool job panicked — the pool stands");
+            tracing::error!("the GitHub pool job `{label}` panicked — the pool stands");
         }
     }
 }

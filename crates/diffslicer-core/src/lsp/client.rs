@@ -170,9 +170,9 @@ impl LSPClient {
                 let root = find_root(&resolved, &self.project, &config.root_markers);
                 let key = (name.clone(), root);
                 if !self.servers.contains_key(&key)
-                    && self.server_for(&name, &resolved, observer).await.is_err()
+                    && let Err(err) = self.server_for(&name, &resolved, observer).await
                 {
-                    tracing::warn!("cannot start LSP server '{name}' for warmup — skipped");
+                    tracing::warn!("cannot start LSP server '{name}' for warmup — skipped: {err}");
                     continue;
                 }
                 let Some(server_id) = self.servers.get(&key) else {
