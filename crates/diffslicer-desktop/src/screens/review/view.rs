@@ -1528,11 +1528,20 @@ fn pr_sections(
 /// into the branch it merges into, or close it without merging. They
 /// share the row evenly on the review section's own footing; one
 /// disposition rides at a time — the pressed button stands the spinner,
-/// its sibling stands down until the answer lands.
+/// its sibling stands down until the answer lands. While the trial
+/// merge found conflicts the merge button stands disabled: its hover
+/// tooltip says the merge cannot land because of the conflicts, and
+/// the section stays quiet otherwise.
 fn pr_disposition_rows(screen: &ReviewScreen) -> gpui_kit::AnyElement {
     let in_flight = screen.pr_action;
     let weak_merge = screen.weak_self.clone();
     let weak_close = screen.weak_self.clone();
+    let blocked = !screen.merge_conflicts.is_empty();
+    let merge_tooltip = if blocked {
+        "Cannot be merged — this pull request contains conflicts".to_owned()
+    } else {
+        "Merge the pull request into the branch it merges into".to_owned()
+    };
     let merge = Button::new("pr-merge")
         .debug_selector(|| "pr-merge".to_owned())
         .small()
@@ -1541,9 +1550,13 @@ fn pr_disposition_rows(screen: &ReviewScreen) -> gpui_kit::AnyElement {
         // icon, stood in main.rs's asset list beside it.
         .icon(gpui_kit::assets::IconName::GitMerge)
         .label("Merge")
-        .tooltip("Merge the pull request into the branch it merges into")
-        .accessibility_label("Merge the pull request")
-        .disabled(in_flight.is_some())
+        .tooltip(merge_tooltip)
+        .accessibility_label(if blocked {
+            "Merge the pull request — blocked: merge conflicts"
+        } else {
+            "Merge the pull request"
+        })
+        .disabled(in_flight.is_some() || blocked)
         .loading(in_flight == Some(PrAction::Merge))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak_merge.as_ref(), cx, |screen, cx| {
