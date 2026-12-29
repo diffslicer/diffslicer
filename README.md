@@ -57,6 +57,35 @@ Available artifacts:
 * AppImage (x64)
 * Tarball (x64)
 
+
+### deb-get
+
+Setup the [deb-get](https://github.com/wimpysworld/deb-get) package.
+
+Until it's merged to the upstream, you have to add the deb-get package definition manually:
+
+Place the following contents at `/etc/deb-get/99-local.d/diffslicer-desktop`
+
+```
+DEFVER=1
+PRETTY_NAME="Diff slicer"
+WEBSITE="https://github.com/diffslicer/diffslicer"
+SUMMARY="Make code review a piece of cake!"
+ARCHS_SUPPORTED=amd64 arm64
+get_github_releases "diffslicer/diffslicer" "latest"
+if [ "${ACTION}" != "prettylist" ]; then
+    URL=$(grep -m 1 "browser_download_url.*${HOST_ARCH}\.deb\"" "${CACHE_FILE}" | cut -d '"' -f 4)
+    VERSION_PUBLISHED=$(cut -d '_' -f 2 <<< "${URL}")
+fi
+```
+
+Once it's done you should be able to install\update the package.
+
+```bash
+deb-get update
+deb-get install diffslicer-desktop
+```
+
 ### AUR
 
 ```bash
