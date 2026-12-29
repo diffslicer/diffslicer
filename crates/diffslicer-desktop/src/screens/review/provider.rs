@@ -82,6 +82,7 @@ impl ReviewScreen {
                 // The anchor: the range's last line — the line the
                 // comment's card rides, in GitHub's own unit.
                 line: comment.end.try_into().unwrap_or(u32::MAX),
+                start_line: comment.start.try_into().unwrap_or(u32::MAX),
                 body: comment.text.clone(),
             })
             .collect()

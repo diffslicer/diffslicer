@@ -137,6 +137,49 @@ pub struct ProjectScreen {
     staging: bool,
 }
 
+/// The signed-in account of the forge `repo`'s `origin` names —
+/// its login and avatar, or `(None, None)` when no sign-in stands
+/// for that forge (or the origin names no forge diffslicer serves).
+/// A forge without a parseable origin falls back to GitHub's
+/// sign-in, the historical reading for local-only reviews.
+fn forge_account(repo: &std::path::Path) -> (Option<String>, Option<String>) {
+    let remote = diffslicer_core::git::remote_url(repo, diffslicer_core::git::GITHUB_REMOTE)
+        .as_deref()
+        .and_then(|url| {
+            diffslicer_core::provider::parse_remote_with_gitea_instances(
+                url,
+                &crate::gitea_auth::instance_base_urls(),
+            )
+        });
+    let kind = remote.as_ref().map(|remote| remote.kind);
+    match kind {
+        Some(diffslicer_core::provider::ProviderKind::Gitlab) => {
+            let auth = crate::gitlab_auth::load();
+            (
+                auth.as_ref().and_then(|auth| auth.login.clone()),
+                auth.and_then(|auth| auth.avatar_url),
+            )
+        }
+        Some(diffslicer_core::provider::ProviderKind::Gitea) => {
+            let host = remote
+                .as_ref()
+                .map_or_else(String::new, |remote| remote.host.clone());
+            let auth = crate::gitea_auth::load_for_host(&host);
+            (
+                auth.as_ref().and_then(|auth| auth.login.clone()),
+                auth.and_then(|auth| auth.avatar_url),
+            )
+        }
+        _ => {
+            let auth = crate::github_auth::load();
+            (
+                auth.as_ref().and_then(|auth| auth.login.clone()),
+                auth.and_then(|auth| auth.avatar_url),
+            )
+        }
+    }
+}
+
 impl ProjectScreen {
     #[expect(clippy::too_many_arguments)]
     pub fn new(
@@ -235,14 +278,17 @@ impl ProjectScreen {
             DiffModePref::Split | DiffModePref::Dynamic => DiffMode::Split,
         };
         // The reviewer behind the session's comments: the repository's
-        // git identity, plus the signed-in GitHub account's login and
-        // avatar — stamped on every comment the review writes.
-        let auth = crate::github_auth::load();
+        // git identity, plus the signed-in account's login and avatar
+        // of the forge the origin names — stamped on every comment
+        // the review writes. A forge without a parseable origin
+        // falls back to GitHub's sign-in, the historical reading for
+        // local-only reviews.
+        let (login, avatar_url) = forge_account(&self.repo_root);
         let reviewer = Reviewer {
             name: self.info.identity.name.clone(),
             email: self.info.identity.email.clone(),
-            login: auth.as_ref().and_then(|auth| auth.login.clone()),
-            avatar_url: auth.as_ref().and_then(|auth| auth.avatar_url.clone()),
+            login,
+            avatar_url,
         };
         let review = cx.new(|cx| {
             ReviewScreen::new(
@@ -1290,6 +1336,7 @@ impl PickerDelegate {
                     number: pr.number,
                     title: pr.title.clone(),
                     base: pr.base_ref.clone(),
+                    head: pr.head_ref.clone(),
                 }
             }),
         }
@@ -1408,6 +1455,7 @@ impl PickerDelegate {
             number: pr.number,
             title: pr.title.clone(),
             base: pr.base_ref.clone(),
+            head: pr.head_ref.clone(),
         };
 
         // The muted detail: the author, where the commits live — the
@@ -1981,6 +2029,7 @@ mod tests {
                 number: 12,
                 title: "Add a thing".to_owned(),
                 base: "main".to_owned(),
+                head: "feature".to_owned(),
             })
         );
         assert_eq!(
@@ -1989,6 +2038,7 @@ mod tests {
                 number: 7,
                 title: "Fix".to_owned(),
                 base: "main".to_owned(),
+                head: "feature".to_owned(),
             })
         );
     }

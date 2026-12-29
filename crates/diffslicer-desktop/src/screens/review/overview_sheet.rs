@@ -123,6 +123,8 @@ struct OverviewSnapshot {
     reviewer_login: Option<String>,
     edit_parent: Option<u64>,
     edit_input: Option<Entity<CommentInput>>,
+    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_host: Option<String>,
 }
 
 /// The sheet's stands over the conversation's comments: the reviewer's
@@ -145,6 +147,8 @@ impl Render for OverviewSheetView {
             details_open: screen.details_open.clone(),
             input: screen.overview_comment_input.clone(),
             reviewer_login: screen.reviewer.login.clone(),
+            provider_kind: screen.provider_kind,
+            provider_host: screen.provider_host.clone(),
             edit_parent: screen
                 .feedback
                 .overview_edit_draft()
@@ -172,6 +176,8 @@ impl Render for OverviewSheetView {
                 &snapshot.details_open,
                 &controls,
                 &weak_render,
+                snapshot.provider_kind,
+                snapshot.provider_host.as_deref(),
                 cx,
             ),
             // The fetch still stands up: the spinner takes the sheet's
@@ -214,6 +220,8 @@ fn overview_content(
     details_open: &HashMap<String, bool>,
     controls: &OverviewControls<'_>,
     weak: &WeakEntity<ReviewScreen>,
+    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_host: Option<&str>,
     cx: &App,
 ) -> gpui_kit::AnyElement {
     let mono = cx.theme().mono_font_family.clone();
@@ -265,6 +273,8 @@ fn overview_content(
             created_at: &discussion.created_at,
             body: &discussion.body,
             empty_note: Some("The author left the description blank."),
+            provider_kind,
+            provider_host,
         },
         None,
         details_open,
@@ -286,6 +296,8 @@ fn overview_content(
                 created_at: &comment.created_at,
                 body: &comment.body,
                 empty_note: None,
+                provider_kind,
+                provider_host,
             },
             Some(controls),
             details_open,
@@ -333,6 +345,9 @@ struct OverviewMessage<'a> {
     /// The quiet line a blank body stands in its place — `None` for
     /// the comments, which GitHub never carries blank.
     empty_note: Option<&'a str>,
+    /// The session's forge, for the author's profile link.
+    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_host: Option<&'a str>,
 }
 
 /// One message as the sheet draws it: the author's face, name, and
@@ -369,6 +384,8 @@ fn overview_message(
             message.avatar_url,
             message.created_at,
             copy,
+            message.provider_kind,
+            message.provider_host,
             cx,
         ));
     match (body.trim().is_empty(), message.empty_note) {
@@ -419,6 +436,7 @@ fn overview_message(
 /// the posting time over the absolute stamp's tooltip, and — when one
 /// stands — the copy control at the line's right, the comment's top.
 /// The review sheet's own reading, its pieces alike.
+#[allow(clippy::too_many_arguments)]
 fn overview_author_line(
     owner: &str,
     item_id: u64,
@@ -426,6 +444,8 @@ fn overview_author_line(
     avatar_url: Option<&str>,
     created_at: &str,
     copy: Option<gpui_kit::AnyElement>,
+    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_host: Option<&str>,
     cx: &App,
 ) -> gpui_kit::Div {
     let muted = cx.theme().muted_foreground;
@@ -434,7 +454,14 @@ fn overview_author_line(
         .items_center()
         .min_w_0()
         .child(avatar::comment_avatar(avatar_url, author, cx))
-        .child(author_name(owner, item_id, author, cx));
+        .child(author_name(
+            owner,
+            item_id,
+            author,
+            provider_kind,
+            provider_host,
+            cx,
+        ));
     if !created_at.trim().is_empty() {
         // The time reads at a glance — `3 days ago` — over the
         // absolute stamp's tooltip.
@@ -637,6 +664,7 @@ mod tests {
                             number: 12,
                             title: "Add a thing".to_owned(),
                             base: "main".to_owned(),
+                            head: String::new(),
                         },
                         gpui_kit::component::diff::DiffMode::Unified,
                         crate::comments::Reviewer::default(),

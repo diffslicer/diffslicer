@@ -263,6 +263,7 @@ mod tests {
             number,
             title: "Add a thing".to_owned(),
             base: "main".to_owned(),
+            head: String::new(),
         }
     }
 
@@ -616,6 +617,7 @@ mod tests {
             number: 42,
             title: "A new name".to_owned(),
             base: "main".to_owned(),
+            head: String::new(),
         };
         assert!(lookup(Some(cache_dir), repo, &retitled, "hash-pr").is_none());
         store(

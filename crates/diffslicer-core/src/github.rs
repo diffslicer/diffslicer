@@ -56,7 +56,28 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use octocrab::Octocrab;
 use secrecy::{ExposeSecret as _, SecretString};
 
-use crate::{DiffslicerError, error::DiffslicerResult};
+use crate::{DiffslicerError, error::DiffslicerResult, provider::RepoRef};
+
+// The provider-neutral model (the pull request, reviews, threads,
+// checks, ...) lives in `crate::provider` now; re-exported here so
+// the GitHub implementation and its callers keep one spelling.
+// `GithubUser` is the GitHub-era name of the provider-neutral
+// `ProviderUser`.
+/// A GitHub repository: the two path segments every repository URL
+/// carries under the host.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GithubRepo {
+    pub owner: String,
+    pub name: String,
+}
+
+pub use crate::provider::{
+    CheckRun, MergeMethod, PendingWorkflowRun, ProviderUser as GithubUser, PullRequest,
+    PullRequestComment, PullRequestDiscussion, PullRequestReview, PullRequestUpdate,
+    PullRequestVerdict, ReviewComment, ReviewCommentSide, ReviewCounters, ReviewDecision,
+    ReviewEvent, ReviewState, ReviewThread, ReviewThreadComment, ThreadComment, WorkflowJobLog,
+    WorkflowJobStep, diff_pull_requests, review_counters, review_verdict, thread_resolution_index,
+};
 
 /// The API the client talks to: GitHub's REST API, versioned through
 /// the request header rather than the URL path.
@@ -185,653 +206,6 @@ const UNRESOLVE_THREAD_MUTATION: &str = r"mutation UnresolveReviewThread($thread
     thread { id isResolved }
   }
 }";
-
-/// A GitHub repository: the two path segments every repository URL
-/// carries under the host.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GithubRepo {
-    pub owner: String,
-    pub name: String,
-}
-
-/// One open pull request, as the review flow and the picker read it.
-/// The serde derives carry the picker's cache: the last fetched list
-/// stands on disk between entries (see the desktop's `cache::pr`).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PullRequest {
-    /// The repository-scoped number: `#123` on the screen.
-    pub number: u64,
-    /// The PR's title; empty when GitHub reports none.
-    pub title: String,
-    /// The author's login; empty when GitHub reports no user (a
-    /// deleted account).
-    pub author: String,
-    /// `owner/name` of the repository holding the head commits — the
-    /// fork, for a fork PR. `None` when GitHub reports no head
-    /// repository (a deleted fork): the PR is still reviewable, the
-    /// row just cannot name where its commits live.
-    pub head_repo: Option<String>,
-    /// The head branch's name in its repository.
-    pub head_ref: String,
-    /// The branch the PR merges into.
-    pub base_ref: String,
-    /// Whether the head lives outside the base repository — a fork —
-    /// or GitHub reports no head repository at all.
-    pub fork: bool,
-    /// The head commit's SHA — where the PR's head stands. Commits
-    /// pushed to the PR move it: the pull-request watcher compares it
-    /// against the last fetched list to notice the move. `None` when
-    /// GitHub reports no head commit.
-    #[serde(default)]
-    pub head_sha: Option<String>,
-    /// When GitHub last updated the PR — the API's `updated_at`, ISO
-    /// 8601. A new comment, a review, a label change: anything that
-    /// touches the PR moves it. The watcher reads the movement as
-    /// activity the head alone does not tell of.
-    #[serde(default)]
-    pub updated_at: String,
-    /// The verdict GitHub computes for the request — approved, or
-    /// changes requested — `None` when no verdict stands (no review
-    /// yet, reviews carrying none, or the decisions' read failed):
-    /// the picker's row carries no badge then. The REST list itself
-    /// carries none — the decisions' GraphQL read fills it in; the
-    /// serde default stands the cache's older files up without it.
-    #[serde(default)]
-    pub review_decision: Option<ReviewDecision>,
-}
-
-impl PullRequest {
-    /// The label the picker's row leads with: `#123 the title`, or
-    /// just `#123` when the PR carries no title.
-    #[must_use]
-    pub fn label(&self) -> String {
-        if self.title.trim().is_empty() {
-            format!("#{}", self.number)
-        } else {
-            format!("#{} {}", self.number, self.title)
-        }
-    }
-}
-
-/// The review verdict GitHub computes for a pull request — the answer
-/// the picker's row reads at a glance: approved, or changes requested.
-///
-/// GitHub's own decision, not a derivation from the raw reviews: the
-/// dismissals, the stale reviews (commits pushed after the review
-/// landed), and the repository's required-review rules all stand
-/// behind it. The serde derive rides the picker's cache with the row's
-/// own.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ReviewDecision {
-    /// An approving review stands and no outstanding one requests
-    /// changes.
-    Approved,
-    /// An outstanding review requests changes.
-    ChangesRequested,
-}
-
-/// The event a submitted pull-request review carries: the verdict the
-/// reviewer renders — approve, request changes (the API's rejection),
-/// or comment without a verdict.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReviewEvent {
-    /// Approve the pull request.
-    Approve,
-    /// Request changes — the API's word for rejecting a review.
-    RequestChanges,
-    /// Comment without a verdict — the review body and its comments
-    /// stand alone, approving nothing.
-    Comment,
-}
-
-impl ReviewEvent {
-    /// The event as the API spells it: `APPROVE` / `REQUEST_CHANGES` /
-    /// `COMMENT`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Approve => "APPROVE",
-            Self::RequestChanges => "REQUEST_CHANGES",
-            Self::Comment => "COMMENT",
-        }
-    }
-}
-
-/// The method a pull request merges by — GitHub's own three: a merge
-/// commit, a squash, or a rebase.
-///
-/// The REST merge endpoint's `merge_method`, the GraphQL repository's
-/// merge flags (`mergeCommitAllowed`, `squashMergeAllowed`,
-/// `rebaseMergeAllowed`), and the viewer's default spell the same
-/// three.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MergeMethod {
-    /// A merge commit — the branch's whole history stands.
-    Merge,
-    /// The head's commits squashed into one on the base.
-    Squash,
-    /// The head rebased onto the base branch.
-    Rebase,
-}
-
-impl MergeMethod {
-    /// The method as the REST merge endpoint spells it: `merge` /
-    /// `squash` / `rebase`.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Merge => "merge",
-            Self::Squash => "squash",
-            Self::Rebase => "rebase",
-        }
-    }
-
-    /// The first of `methods` GitHub's own order prefers — the merge
-    /// commit before the squash before the rebase, the order GitHub's
-    /// merge box lists the allowed methods in. `None` when no method
-    /// stands: the merge endpoint's own default rides then, and
-    /// GitHub's refusal names what it stands against.
-    #[must_use]
-    pub fn preferred(methods: &[Self]) -> Option<Self> {
-        [Self::Merge, Self::Squash, Self::Rebase]
-            .into_iter()
-            .find(|method| methods.contains(method))
-    }
-
-    /// The GraphQL read's spelling — `MERGE`, `SQUASH`, `REBASE` —
-    /// into the method; a spelling GitHub has not stood stands
-    /// nothing.
-    fn from_graphql(spelling: &str) -> Option<Self> {
-        match spelling.trim().to_uppercase().as_str() {
-            "MERGE" => Some(Self::Merge),
-            "SQUASH" => Some(Self::Squash),
-            "REBASE" => Some(Self::Rebase),
-            _ => None,
-        }
-    }
-}
-
-/// The side of a diff an inline review comment rides: the original
-/// (the PR's base side, the API's `LEFT`) or the modified (the head
-/// side, `RIGHT`).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub enum ReviewCommentSide {
-    /// The comment sits on a line of the original side.
-    #[serde(rename = "LEFT")]
-    Original,
-    /// The comment sits on a line of the modified side.
-    #[serde(rename = "RIGHT")]
-    Modified,
-}
-
-impl ReviewCommentSide {
-    /// The side as the API spells it: `LEFT` / `RIGHT`.
-    const fn as_str(self) -> &'static str {
-        match self {
-            Self::Original => "LEFT",
-            Self::Modified => "RIGHT",
-        }
-    }
-}
-
-/// One inline review comment: the file it speaks to, the side and the
-/// line it anchors at, and the comment's text. The line is the range's
-/// last line — GitHub's own anchor for a multi-line comment.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct ReviewComment {
-    /// The repository-relative file path.
-    pub path: String,
-    /// The diff side the comment rides.
-    pub side: ReviewCommentSide,
-    /// The one-based line in that side's blob — the anchored line.
-    pub line: u32,
-    /// The comment's text.
-    pub body: String,
-}
-
-/// One conversation comment on a pull request — posted on the request
-/// itself rather than on a line of its diff.
-///
-/// A bot's summary, a reviewer's question, anything the conversation
-/// carries: the comments the API's issue endpoint lists for the
-/// request. They stand apart from the diff's inline comments and the
-/// review threads, which ride lines and ride their own fetches. The
-/// serde derives ride the discussion's own.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PullRequestComment {
-    /// The comment's ID — GitHub's own, stable across edits.
-    pub id: u64,
-    /// The author's login; empty when GitHub reports no user (a
-    /// deleted account).
-    pub author: String,
-    /// The author's avatar image URL, when GitHub reports one.
-    pub avatar_url: Option<String>,
-    /// The comment's text — Markdown, as GitHub carries it.
-    pub body: String,
-    /// When the comment was posted — the API's `created_at`, ISO 8601.
-    pub created_at: String,
-}
-
-/// A pull request's own page — the review screen's Overview sheet
-/// reads it: the request's opening, the two ends it stands between,
-/// and the conversation comments posted on the request itself.
-///
-/// The description carries its author, the time it was posted, and
-/// the Markdown body; the ends carry the head repository, both
-/// branches' names, and the fork flag the picker's row reads. The
-/// reviews and the review threads ride their own fetches — the
-/// discussion carries none of their feedback.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PullRequestDiscussion {
-    /// The pull request's description — Markdown, as GitHub carries it;
-    /// empty when the author left it blank.
-    pub body: String,
-    /// The author's login; empty when GitHub reports no user (a
-    /// deleted account).
-    pub author: String,
-    /// The author's avatar image URL, when GitHub reports one.
-    pub author_avatar: Option<String>,
-    /// When the pull request was opened — the API's `created_at`,
-    /// ISO 8601. The description's timestamp reads it.
-    pub created_at: String,
-    /// `owner/name` of the repository holding the head commits — the
-    /// fork, for a fork PR. `None` when GitHub reports no head
-    /// repository (a deleted fork): the sheet simply cannot name where
-    /// the commits live.
-    pub head_repo: Option<String>,
-    /// The head branch's name in its repository.
-    pub head_ref: String,
-    /// The branch the PR merges into.
-    pub base_ref: String,
-    /// Whether the head lives outside the base repository — a fork —
-    /// or GitHub reports no head repository at all.
-    pub fork: bool,
-    /// The conversation comments, oldest first — the ones posted on
-    /// the request itself.
-    pub comments: Vec<PullRequestComment>,
-}
-
-/// The state a submitted review carries — the API's own spelling.
-///
-/// The verdict the reviewer left: [`ReviewState::Approved`] or
-/// [`ReviewState::ChangesRequested`]; a review that only commented
-/// carries neither. A dismissed review stood once but its verdict no
-/// longer counts; a pending one has not landed yet.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
-pub enum ReviewState {
-    /// Approve the pull request.
-    Approved,
-    /// Request changes — the API's word for rejecting a review.
-    ChangesRequested,
-    /// Comment without a verdict.
-    Commented,
-    /// The review was dismissed — its verdict no longer stands.
-    Dismissed,
-    /// The review has not been submitted yet.
-    Pending,
-}
-
-impl ReviewState {
-    /// The state read from the API's own string: the five spellings
-    /// map themselves, and any state the API has not spelled yet stands
-    /// as [`ReviewState::Commented`] — a state we cannot name carries
-    /// no verdict we could render, and one review's unknown must not
-    /// fail the whole list.
-    fn from_api(state: &str) -> Self {
-        match state.trim().to_uppercase().as_str() {
-            "APPROVED" => Self::Approved,
-            "CHANGES_REQUESTED" => Self::ChangesRequested,
-            "DISMISSED" => Self::Dismissed,
-            "PENDING" => Self::Pending,
-            // COMMENTED — and anything unspelled — stands as a comment.
-            _ => Self::Commented,
-        }
-    }
-
-    /// Whether the state carries a verdict: an approval or a request
-    /// for changes. A comment, a dismissal, and a pending review carry
-    /// none — the verdict they stood has gone or has not landed.
-    #[must_use]
-    pub const fn is_verdict(self) -> bool {
-        matches!(self, Self::Approved | Self::ChangesRequested)
-    }
-}
-
-/// The verdict a pull request's reviews stand — the answer the header
-/// gives at a glance: approved, or changes requested.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PullRequestVerdict {
-    /// An outstanding approval stands — and no outstanding request for
-    /// changes.
-    Approved,
-    /// An outstanding request for changes stands: the blocking verdict
-    /// outranks the approving one, GitHub's merge box doing the same.
-    ChangesRequested,
-}
-
-/// The verdict `reviews` stand: a request for changes when an
-/// outstanding one does, an approval when an outstanding one does and
-/// no request stands.
-///
-/// Dismissed reviews carry no verdict — theirs was withdrawn — and
-/// neither do comments or pending reviews. An empty list, or one
-/// carrying no verdict, stands nothing.
-#[must_use]
-pub fn review_verdict(reviews: &[PullRequestReview]) -> Option<PullRequestVerdict> {
-    let mut approved = false;
-    let mut changes_requested = false;
-    for review in reviews {
-        match review.state {
-            ReviewState::Approved => approved = true,
-            ReviewState::ChangesRequested => changes_requested = true,
-            _ => {}
-        }
-    }
-    match (approved, changes_requested) {
-        (_, true) => Some(PullRequestVerdict::ChangesRequested),
-        (true, false) => Some(PullRequestVerdict::Approved),
-        _ => None,
-    }
-}
-
-/// One inline comment riding a review — anchored at a file and a line
-/// of its diff.
-///
-/// The review page's threads carry the pull request's inline feedback:
-/// each thread's comments ride lines, unlike the issue and conversation
-/// comments, which appear nowhere on the page. The serde derives ride
-/// the review's own: the cache stands reviews between sessions (see the
-/// desktop's `cache::reviews`).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ReviewThreadComment {
-    /// The comment's ID — GitHub's own, stable across edits.
-    pub id: u64,
-    /// The author's login; empty when GitHub reports no user (a
-    /// deleted account).
-    pub author: String,
-    /// The author's avatar image URL, when GitHub reports one.
-    pub avatar_url: Option<String>,
-    /// The comment's text — Markdown, as GitHub carries it.
-    pub body: String,
-    /// When the comment was posted — the API's `created_at`, ISO 8601.
-    pub created_at: String,
-    /// The repository-relative file path the comment speaks to.
-    pub path: String,
-    /// The anchor line on the side the comment rides — `None` when
-    /// GitHub reports none (the anchor moved or went out-of-date).
-    pub line: Option<u32>,
-    /// The side of the diff the comment rides.
-    pub side: ReviewCommentSide,
-}
-
-/// One submitted review of a pull request: the verdict the reviewer
-/// left, the optional message that rode it, and the review's inline
-/// comments — oldest first.
-///
-/// The serde derives carry the review cache: the last fetched reviews
-/// stand on disk between sessions (see the desktop's `cache::reviews`).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct PullRequestReview {
-    /// The review's ID — GitHub's own; the review comments key under
-    /// it.
-    pub id: u64,
-    /// The reviewer's login; empty when GitHub reports no user (a
-    /// deleted account).
-    pub author: String,
-    /// The reviewer's avatar image URL, when GitHub reports one.
-    pub avatar_url: Option<String>,
-    /// The verdict the review carries.
-    pub state: ReviewState,
-    /// The review's message — Markdown, as GitHub carries it; empty
-    /// when the reviewer left the body blank.
-    pub body: String,
-    /// When the review was submitted — the API's `submitted_at`, ISO
-    /// 8601; `None` while the review stands pending (the list endpoint
-    /// answers submitted ones, but the shape allows it).
-    pub submitted_at: Option<String>,
-    /// The review's inline comments, oldest first — the ones anchored
-    /// at lines of the request's diff.
-    pub comments: Vec<ReviewThreadComment>,
-}
-
-/// One GitHub review thread: the resolved state and the comments it
-/// carries — the shape the GraphQL `reviewThreads` read answers with,
-/// and the one the review screen renders its feedback in.
-///
-/// A thread is GitHub's own grouping: the root comment and every reply
-/// beneath it, standing or un-resolved as a whole. The review screen
-/// renders each thread at its anchor line; the resolve mutations key on
-/// the node ID, the replies on the comments' database IDs.
-///
-/// The serde derives carry the thread cache: the last fetched threads
-/// stand on disk between sessions (see the desktop's `cache::threads`).
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ReviewThread {
-    /// The thread's GraphQL node ID — the resolve and unresolve
-    /// mutations key on it.
-    pub node_id: String,
-    /// Whether GitHub marks the thread resolved.
-    pub resolved: bool,
-    /// The thread's comments in the order GitHub sent them — the root
-    /// first, its replies beneath.
-    pub comments: Vec<ThreadComment>,
-}
-
-/// One comment inside a [`ReviewThread`] — the GraphQL shape of a
-/// review comment, carrying both IDs the API's operations key on.
-///
-/// The [`ThreadComment::database_id`] is the REST side's key — the
-/// replies endpoint posts under it — and the [`ThreadComment::node_id`]
-/// is the GraphQL side's, which the reply nesting reads. The comment
-/// rides the thread's side: GraphQL carries no side per comment, the
-/// thread's own `diffSide` standing for every comment in it.
-///
-/// The serde derives ride the thread's: the cache stands threads
-/// between sessions exactly as they fell.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct ThreadComment {
-    /// The comment's REST database ID — the replies endpoint's key.
-    pub database_id: u64,
-    /// The comment's GraphQL node ID — the reply nesting's key.
-    pub node_id: String,
-    /// The author's login; empty when GitHub reports no user (a
-    /// deleted account).
-    pub author: String,
-    /// The author's avatar image URL, when GitHub reports one.
-    pub avatar_url: Option<String>,
-    /// The comment's text — Markdown, as GitHub carries it.
-    pub body: String,
-    /// When the comment was posted — GraphQL's `createdAt`, ISO 8601.
-    pub created_at: String,
-    /// The repository-relative file path the comment speaks to.
-    pub path: String,
-    /// The anchor line — the range's last line for a multi-line
-    /// comment, `None` for a file-level thread (GitHub reports neither
-    /// side's line for those).
-    pub line: Option<u32>,
-    /// The side of the diff the comment rides — the thread's own side.
-    pub side: ReviewCommentSide,
-    /// The node ID of the comment this one replies to; `None` for a
-    /// thread's root comment.
-    pub reply_to: Option<String>,
-}
-
-/// A review's inline-comment counts for the sidebar's row.
-///
-/// How many of the review's comments stand in threads GitHub marks
-/// resolved, and how many it carries altogether — replies included. A
-/// review without inline comments stands `0/0`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub struct ReviewCounters {
-    /// The comments whose thread stands resolved.
-    pub resolved: usize,
-    /// Every comment the review carries, replies included.
-    pub total: usize,
-}
-
-/// The resolution index the attribution join rides on: each thread
-/// comment's database ID mapped to whether the thread carrying it
-/// stands resolved.
-///
-/// A comment rides exactly one thread, so the map carries one entry
-/// per comment every thread answers with; a comment no thread carries
-/// stands out of it — the readers count it unresolved, the honest
-/// default for a thread the fetch never answered.
-#[must_use]
-pub fn thread_resolution_index(threads: &[ReviewThread]) -> std::collections::HashMap<u64, bool> {
-    threads
-        .iter()
-        .flat_map(|thread| {
-            thread
-                .comments
-                .iter()
-                .map(move |comment| (comment.database_id, thread.resolved))
-        })
-        .collect()
-}
-
-/// The comment counters for each of `reviews`, keyed by the review's
-/// ID — the join the sidebar's rows read.
-///
-/// The attribution rides the REST side: each review stands with the
-/// comments its own post carried (`pull_request_review_id`, joined at
-/// fetch time), replies included — and each comment's database ID
-/// finds its thread's resolved stand in [`thread_resolution_index`]. A
-/// comment whose thread the threads' answer never carried counts toward
-/// the total alone. The GraphQL side carries no review attribution of
-/// its own worth the join's keep — the REST list runs beside the
-/// threads' fetch every poll cycle anyway — so the join is the chosen
-/// path, both answers fetched per cycle.
-#[must_use]
-pub fn review_counters(
-    reviews: &[PullRequestReview],
-    threads: &[ReviewThread],
-) -> std::collections::HashMap<u64, ReviewCounters> {
-    let resolution = thread_resolution_index(threads);
-    reviews
-        .iter()
-        .map(|review| {
-            let total = review.comments.len();
-            let resolved = review
-                .comments
-                .iter()
-                .filter(|comment| resolution.get(&comment.id).copied().unwrap_or(false))
-                .count();
-            (review.id, ReviewCounters { resolved, total })
-        })
-        .collect()
-}
-
-/// One check run on a commit, as the review sidebar reads it.
-///
-/// Lenient: every field GitHub may omit or misspell degrades silently —
-/// the raw strings stand as the API sent them, and the UI folds them
-/// into the display states its icons name.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct CheckRun {
-    /// The check run's ID — the row's identity.
-    pub id: u64,
-    /// The check's name — for Actions jobs, the job name ("build").
-    pub name: String,
-    /// GitHub's raw `status`: `queued` | `waiting` | `requested` |
-    /// `pending` | `in_progress` | `completed`. Kept raw; the UI maps
-    /// it.
-    pub status: String,
-    /// GitHub's raw `conclusion` when completed: `success` |
-    /// `failure` | `neutral` | `cancelled` | `skipped` | `timed_out` |
-    /// `action_required` | `stale`. `None` while the check runs.
-    pub conclusion: Option<String>,
-    /// The check page on GitHub — the URL routing opens.
-    pub html_url: Option<String>,
-    /// `app.slug` — "github-actions" routes to the log sheet,
-    /// anything else (or absent) to the URL alone.
-    pub app_slug: Option<String>,
-    /// The check suite the run belongs to — the log chain's anchor.
-    pub check_suite_id: Option<u64>,
-    /// When the check started — ISO 8601; `None` while it waits.
-    pub started_at: Option<String>,
-    /// When the check completed — ISO 8601; `None` while it runs.
-    pub completed_at: Option<String>,
-}
-
-/// A workflow run awaiting approval — the fork and first-time-
-/// contributor gate GitHub sets before a run from a public fork starts.
-///
-/// A waiting run is a workflow run, not a check run: its jobs — and
-/// therefore its check runs — do not exist until it is approved, so the
-/// Checks API never carries it and the Checks section would not stand
-/// it but for this. The sidebar stands one as a row over an approve
-/// action; the run's ID keys the approval.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct PendingWorkflowRun {
-    /// The run's ID — the approval's key.
-    pub id: u64,
-    /// The run's name — the workflow's own name when it carries one,
-    /// the run's title behind it, and a bare fallback behind that.
-    pub name: String,
-    /// The run's GitHub page — the URL the row opens.
-    pub html_url: Option<String>,
-}
-
-/// One check's job logs: the job GitHub carries behind the clicked
-/// check run, over its log text when it could be had — the checks
-/// sheet's whole content.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct WorkflowJobLog {
-    /// The workflow's name ("CI") — the sheet's title prefix.
-    pub workflow_name: Option<String>,
-    /// The job's own name — Actions spells the check's name after it.
-    pub name: String,
-    /// Raw job status: `queued` | `in_progress` | `completed` |
-    /// `waiting` | …
-    pub status: String,
-    /// GitHub's raw `conclusion` when the job completed.
-    pub conclusion: Option<String>,
-    /// When the job started — ISO 8601; `None` while it waits. The
-    /// sheet header's duration reads it.
-    pub started_at: Option<String>,
-    /// When the job completed — ISO 8601; `None` while it runs.
-    pub completed_at: Option<String>,
-    /// The job's log text — `None` when the job has not completed or
-    /// GitHub would not serve it; `error` says which.
-    pub text: Option<String>,
-    /// The complaint when the job's logs could not be had.
-    pub error: Option<String>,
-    /// The job's steps — GitHub's own sections over the log's lines.
-    /// The sheet stands the log's text as itself — groups and lines,
-    /// nothing over them — so the steps ride as data alone: an old
-    /// cache standing no steps reads as none.
-    #[serde(default)]
-    pub steps: Vec<WorkflowJobStep>,
-}
-
-/// One step of a workflow job: GitHub's own section over the job's
-/// log — the step's name, its raw state, and its stamps.
-///
-/// The sheet does not read them: the log's text carries its own
-/// structure, and the rendering stands exactly it. The steps ride as
-/// data — fetched, cached, faithful to what GitHub served.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub struct WorkflowJobStep {
-    /// The step's name ("Set up job", "Run pytest check", …).
-    #[serde(default)]
-    pub name: String,
-    /// GitHub's raw `status`: `in_progress` | `completed` | …
-    #[serde(default)]
-    pub status: String,
-    /// GitHub's raw `conclusion` when the step completed; `None` while
-    /// it runs or stands skipped.
-    #[serde(default)]
-    pub conclusion: Option<String>,
-    /// When the step started — ISO 8601.
-    #[serde(default)]
-    pub started_at: Option<String>,
-    /// When the step completed — ISO 8601; `None` while it runs.
-    #[serde(default)]
-    pub completed_at: Option<String>,
-}
 
 /// The JSON the review-submission API carries: the commit the review
 /// weighs, the event, the optional review body, and the inline comments.
@@ -2434,6 +1808,267 @@ impl GithubClient {
     }
 }
 
+// ----------------------------------------------------------------------
+// The provider interface
+// ----------------------------------------------------------------------
+
+/// The GitHub client as the [`Provider`](crate::provider::Provider):
+/// every method delegates to the inherent implementation above, the
+/// `RepoRef` converting back to the `GithubRepo` the API calls ride.
+/// GitHub's spellings already match the common model, so nothing is
+/// normalized here — the adapter's work is the shape conversion alone.
+impl crate::provider::Provider for GithubClient {
+    fn kind(&self) -> crate::provider::ProviderKind {
+        crate::provider::ProviderKind::Github
+    }
+
+    async fn list_open_pull_requests(&self, repo: &RepoRef) -> DiffslicerResult<Vec<PullRequest>> {
+        self.list_open_pull_requests(&github_repo(repo)?).await
+    }
+
+    async fn fetch_review_decisions(
+        &self,
+        repo: &RepoRef,
+    ) -> DiffslicerResult<Vec<(u64, ReviewDecision)>> {
+        self.fetch_review_decisions(&github_repo(repo)?).await
+    }
+
+    async fn pull_request_head_sha(&self, repo: &RepoRef, number: u64) -> DiffslicerResult<String> {
+        self.pull_request_head_sha(&github_repo(repo)?, number)
+            .await
+    }
+
+    async fn fetch_pull_request_discussion(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+    ) -> DiffslicerResult<PullRequestDiscussion> {
+        self.fetch_pull_request_discussion(&github_repo(repo)?, number)
+            .await
+    }
+
+    async fn fetch_pull_request_reviews(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+    ) -> DiffslicerResult<Vec<PullRequestReview>> {
+        self.fetch_pull_request_reviews(&github_repo(repo)?, number)
+            .await
+    }
+
+    async fn fetch_review_threads(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+    ) -> DiffslicerResult<Vec<ReviewThread>> {
+        self.fetch_review_threads(&github_repo(repo)?, number).await
+    }
+
+    async fn fetch_check_runs(
+        &self,
+        repo: &RepoRef,
+        head_sha: &str,
+    ) -> DiffslicerResult<Vec<CheckRun>> {
+        self.fetch_check_runs(&github_repo(repo)?, head_sha).await
+    }
+
+    async fn fetch_pending_approvals(
+        &self,
+        repo: &RepoRef,
+        head_sha: &str,
+    ) -> DiffslicerResult<Vec<PendingWorkflowRun>> {
+        self.fetch_workflow_runs_awaiting_approval(&github_repo(repo)?, head_sha)
+            .await
+    }
+
+    async fn fetch_check_logs(
+        &self,
+        repo: &RepoRef,
+        check: &CheckRun,
+    ) -> DiffslicerResult<WorkflowJobLog> {
+        self.fetch_job_logs(&github_repo(repo)?, check).await
+    }
+
+    async fn approve_workflow_run(&self, repo: &RepoRef, run_id: u64) -> DiffslicerResult<()> {
+        self.approve_workflow_run(&github_repo(repo)?, run_id).await
+    }
+
+    async fn rerun_checks(
+        &self,
+        repo: &RepoRef,
+        checks: &[CheckRun],
+        failed_only: bool,
+    ) -> DiffslicerResult<()> {
+        let github_repo = github_repo(repo)?;
+        // GitHub re-runs workflow runs, not check runs: the suites
+        // the given checks carry resolve to their runs first.
+        let suite_ids: Vec<u64> = checks
+            .iter()
+            .filter_map(|check| check.check_suite_id)
+            .collect();
+        for run_id in self
+            .workflow_runs_behind_suites(&github_repo, &suite_ids)
+            .await?
+        {
+            self.rerun_workflow_run(&github_repo, run_id, failed_only)
+                .await?;
+        }
+        Ok(())
+    }
+
+    async fn submit_review(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        commit_id: &str,
+        event: ReviewEvent,
+        body: Option<&str>,
+        comments: &[ReviewComment],
+    ) -> DiffslicerResult<()> {
+        self.submit_review(
+            &github_repo(repo)?,
+            number,
+            commit_id,
+            event,
+            body,
+            comments,
+        )
+        .await
+    }
+
+    async fn create_review_comment(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        commit_id: &str,
+        comment: &ReviewComment,
+    ) -> DiffslicerResult<u64> {
+        self.create_review_comment(&github_repo(repo)?, number, commit_id, comment)
+            .await
+    }
+
+    async fn reply_to_review_comment(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        comment_id: u64,
+        body: &str,
+    ) -> DiffslicerResult<u64> {
+        self.reply_to_review_comment(&github_repo(repo)?, number, comment_id, body)
+            .await
+    }
+
+    async fn delete_review_comment(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        comment_id: u64,
+    ) -> DiffslicerResult<()> {
+        let _ = number; // GitHub keys the deletion on the comment alone.
+        self.delete_review_comment(&github_repo(repo)?, comment_id)
+            .await
+    }
+
+    async fn update_review_comment(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        comment_id: u64,
+        body: &str,
+    ) -> DiffslicerResult<()> {
+        let _ = number;
+        self.update_review_comment(&github_repo(repo)?, comment_id, body)
+            .await
+    }
+
+    async fn post_pull_request_comment(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        body: &str,
+    ) -> DiffslicerResult<()> {
+        self.post_pull_request_comment(&github_repo(repo)?, number, body)
+            .await
+    }
+
+    async fn delete_conversation_comment(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        comment_id: u64,
+    ) -> DiffslicerResult<()> {
+        let _ = number;
+        self.delete_conversation_comment(&github_repo(repo)?, comment_id)
+            .await
+    }
+
+    async fn update_conversation_comment(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        comment_id: u64,
+        body: &str,
+    ) -> DiffslicerResult<()> {
+        let _ = number;
+        self.update_conversation_comment(&github_repo(repo)?, comment_id, body)
+            .await
+    }
+
+    async fn fetch_merge_method(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+    ) -> DiffslicerResult<Option<MergeMethod>> {
+        self.fetch_merge_method(&github_repo(repo)?, number).await
+    }
+
+    async fn merge_pull_request(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        method: Option<MergeMethod>,
+    ) -> DiffslicerResult<()> {
+        self.merge_pull_request(&github_repo(repo)?, number, method)
+            .await
+    }
+
+    async fn close_pull_request(&self, repo: &RepoRef, number: u64) -> DiffslicerResult<()> {
+        self.close_pull_request(&github_repo(repo)?, number).await
+    }
+
+    async fn set_review_thread_resolved(
+        &self,
+        repo: &RepoRef,
+        number: u64,
+        thread_id: &str,
+        resolved: bool,
+    ) -> DiffslicerResult<()> {
+        // The thread's node ID is global: the repository follows
+        // from it, so the repo and number stand unused here.
+        let _ = (repo, number);
+        self.set_review_thread_resolved(thread_id, resolved).await
+    }
+
+    async fn current_user(&self) -> DiffslicerResult<GithubUser> {
+        fetch_user(&self.token).await
+    }
+}
+
+/// The `GithubRepo` a `RepoRef` names — GitHub's two-segment shape
+/// only; anything else is a caller error, not a guess.
+fn github_repo(repo: &RepoRef) -> DiffslicerResult<GithubRepo> {
+    let Some((owner, name)) = repo.owner_and_name() else {
+        return Err(DiffslicerError::GitHub(format!(
+            "the GitHub client cannot serve the repository path `{}`",
+            repo.path
+        )));
+    };
+    Ok(GithubRepo {
+        owner: owner.to_owned(),
+        name: name.to_owned(),
+    })
+}
+
 /// One of a pull request's review comments as the API's list carries
 /// it — the fields the deletion match reads: the comment's ID, its
 /// file, its text, and the anchor line either side's spelling holds.
@@ -2729,16 +2364,6 @@ pub async fn refresh_access_token(
     }
 }
 
-/// The signed-in account's face: the login every surface greets by, and
-/// the avatar image the API reports — `None` when GitHub reports none.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct GithubUser {
-    /// The account's login.
-    pub login: String,
-    /// The avatar image's URL, when the account carries one.
-    pub avatar_url: Option<String>,
-}
-
 /// The login and avatar of the account the token belongs to — the
 /// sign-in's face in the Settings page and the reviewer's avatar on
 /// every comment.
@@ -2837,65 +2462,6 @@ fn excerpt(body: &str) -> String {
         .map(str::trim)
         .find(|line| !line.is_empty())
         .map_or_else(|| body.trim().to_owned(), str::to_owned)
-}
-
-// ----------------------------------------------------------------------
-// The pull-request watcher's diff
-// ----------------------------------------------------------------------
-
-/// What moved between two fetches of a repository's open pull-request
-/// list: the updates the watcher toasts. A request is matched by its
-/// number across the two lists.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum PullRequestUpdate {
-    /// The PR's head commit moved — commits were pushed to it.
-    HeadMoved { number: u64 },
-    /// The PR's `updated_at` moved without its head: activity the head
-    /// does not tell of — a new comment, a review, a label change.
-    Updated { number: u64 },
-    /// The PR stands in the fresh list alone: it was opened.
-    Opened { number: u64 },
-    /// The PR stood in the previous list alone: it was merged or
-    /// closed — the open-list fetch no longer carries it.
-    NoLongerOpen { number: u64 },
-}
-
-/// The updates between `previous` and `fresh` — two fetches of the
-/// open pull-request list, either's order standing as the API sent it.
-///
-/// Every PR the fresh list carries is judged against the previous one
-/// by its number: a head that moved answers [`PullRequestUpdate::HeadMoved`],
-/// an `updated_at` that moved without the head
-/// [`PullRequestUpdate::Updated`], a PR the previous list did not carry
-/// [`PullRequestUpdate::Opened`]. Every PR the fresh list dropped
-/// answers [`PullRequestUpdate::NoLongerOpen`]. The fresh list's order
-/// leads; the dropped ones follow in the previous list's order.
-#[must_use]
-pub fn diff_pull_requests(
-    previous: &[PullRequest],
-    fresh: &[PullRequest],
-) -> Vec<PullRequestUpdate> {
-    let mut updates = Vec::new();
-    for pr in fresh {
-        match previous.iter().find(|old| old.number == pr.number) {
-            None => updates.push(PullRequestUpdate::Opened { number: pr.number }),
-            Some(old) if old.head_sha != pr.head_sha => {
-                updates.push(PullRequestUpdate::HeadMoved { number: pr.number });
-            }
-            // The head stands: the activity stamp decides — a moved
-            // one is activity the head does not tell of.
-            Some(old) if old.updated_at != pr.updated_at => {
-                updates.push(PullRequestUpdate::Updated { number: pr.number });
-            }
-            Some(_) => {}
-        }
-    }
-    for pr in previous {
-        if !fresh.iter().any(|new| new.number == pr.number) {
-            updates.push(PullRequestUpdate::NoLongerOpen { number: pr.number });
-        }
-    }
-    updates
 }
 
 // ----------------------------------------------------------------------
@@ -5435,12 +5001,14 @@ mod tests {
                 path: "src/main.rs".to_owned(),
                 side: ReviewCommentSide::Modified,
                 line: 42,
+                start_line: 42,
                 body: "check this".to_owned(),
             },
             ReviewComment {
                 path: "src/lib.rs".to_owned(),
                 side: ReviewCommentSide::Original,
                 line: 7,
+                start_line: 7,
                 body: "use the shared client".to_owned(),
             },
         ];
@@ -5475,6 +5043,7 @@ mod tests {
             path: "f.txt".to_owned(),
             side: ReviewCommentSide::Modified,
             line: 10,
+            start_line: 10,
             body: "look here".to_owned(),
         };
         let payload = comment_payload(&comment);

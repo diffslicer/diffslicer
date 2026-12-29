@@ -4,7 +4,7 @@
 //! raises. These are the reviews reviewers submitted on the request —
 //! approvals, requests for changes — not the reviewer's own comments:
 //! those live in [`crate::comments`] and [`super::comments`], and
-//! publish through [`super::github`].
+//! publish through [`super::provider`].
 //!
 //! The fetch stands up on the session's start, beside the description's:
 //! the cached answer — the last fetched reviews,

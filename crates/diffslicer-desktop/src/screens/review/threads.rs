@@ -515,6 +515,7 @@ impl ReviewScreen {
         let (tx, rx) = futures::channel::oneshot::channel();
         if !self.worker.send(worker::Job::DeleteReviewComment {
             repo,
+            number: self.pr_number().unwrap_or(0),
             database_id,
             reply: tx,
         }) {
@@ -651,6 +652,7 @@ impl ReviewScreen {
         let (tx, rx) = futures::channel::oneshot::channel();
         if !self.worker.send(worker::Job::UpdateReviewComment {
             repo,
+            number: self.pr_number().unwrap_or(0),
             database_id,
             body: new_body,
             reply: tx,
@@ -733,6 +735,8 @@ impl ReviewScreen {
         cx.notify();
         let (tx, rx) = futures::channel::oneshot::channel();
         if !self.worker.send(worker::Job::ResolveThread {
+            repo: self.repo_root.clone(),
+            number: self.pr_number().unwrap_or(0),
             thread_id: thread_id.clone(),
             resolved,
             reply: tx,

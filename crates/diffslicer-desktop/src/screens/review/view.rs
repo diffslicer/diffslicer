@@ -64,10 +64,10 @@ use super::{
         OptimisticReply, ThreadPinReason, is_file_thread_annotation, is_line_thread_annotation,
         thread_anchor_resolves, thread_file_annotation_id, thread_line_annotation_id,
     },
-    github::PrAction,
     hover,
     menu::{layout_dropdown, tests_dropdown, wrap_switch},
     peek,
+    provider::PrAction,
 };
 
 /// The entry: the whole review page.
@@ -1079,22 +1079,30 @@ fn outdated_tag() -> gpui_kit::Div {
         .child(Tag::warning().outline().small().child("outdated"))
 }
 
-/// The author's name as the page draws it: a link to their GitHub
-/// profile — the click opens it in the browser. A name GitHub reports
-/// none for (a deleted account) stands as plain text: there is no
-/// profile to open. The `scope` names the item the link rides — the
-/// description's and the threads' names never collide on GitHub's own
-/// ids.
+/// The author's name as the page draws it: a link to their profile
+/// on the session's forge — the click opens it in the browser. A
+/// name the forge reports none for (a deleted account) stands as
+/// plain text: there is no profile to open, and a session with no
+/// forge (a local-only review) has no profile host to link after.
+/// The `scope` names the item the link rides — the description's
+/// and the threads' names never collide on the forge's own ids.
 pub(super) fn author_name(
     scope: &str,
     item_id: u64,
     author: &str,
+    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_host: Option<&str>,
     _cx: &gpui_kit::App,
 ) -> gpui_kit::AnyElement {
     if author.is_empty() {
         return div().text_sm().into_any_element();
     }
-    let url = format!("https://github.com/{author}");
+    let Some(url) = provider_kind
+        .zip(provider_host)
+        .map(|(kind, host)| kind.profile_url_on(host, author))
+    else {
+        return div().text_sm().child(author.to_owned()).into_any_element();
+    };
     Button::new(format!("{scope}-author-link-{item_id}"))
         .debug_selector(move || format!("{scope}-author-link-{item_id}"))
         .link()
@@ -3085,6 +3093,10 @@ pub(super) struct ThreadRenderState {
     /// The reviewer's login — the comments their own name stands on
     /// carry the edit and the withdrawal.
     pub my_login: Option<String>,
+    /// The forge the session's origin names — the author links
+    /// spell their profiles after it.
+    pub provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    pub provider_host: Option<String>,
     /// The comment the open edit composer stands beneath, and its box.
     pub edit_parent: Option<u64>,
     pub edit_input: Option<Entity<CommentInput>>,
@@ -3113,6 +3125,8 @@ fn thread_render_state(
             .reply_draft()
             .map(|draft| draft.input.clone()),
         my_login: screen.reviewer.login.clone(),
+        provider_kind: screen.provider_kind,
+        provider_host: screen.provider_host.clone(),
         edit_parent: screen
             .feedback
             .edit_draft()
@@ -3515,6 +3529,8 @@ fn render_thread_comment(
                     "thread-comment",
                     database_id,
                     &comment.author,
+                    state.provider_kind,
+                    state.provider_host.as_deref(),
                     cx,
                 ))
                 .child(
@@ -3654,6 +3670,7 @@ mod tests {
                 number: 12,
                 title: "Add a thing".to_owned(),
                 base: "main".to_owned(),
+                head: String::new(),
             }),
             "Reviewing PR#12: Add a thing"
         );
@@ -3663,6 +3680,7 @@ mod tests {
                 number: 7,
                 title: "   ".to_owned(),
                 base: "main".to_owned(),
+                head: String::new(),
             }),
             "Reviewing PR#7"
         );

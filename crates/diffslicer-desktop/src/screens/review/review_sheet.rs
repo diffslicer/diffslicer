@@ -328,6 +328,9 @@ struct SheetSnapshot {
     /// its box — the screen's sheet-side draft, read once per render.
     edit_parent: Option<u64>,
     edit_input: Option<Entity<CommentInput>>,
+    /// The session's forge, for the authors' profile links.
+    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_host: Option<String>,
 }
 
 /// One render's read of the screen for the sheet `review_id` carries:
@@ -379,6 +382,8 @@ fn sheet_snapshot(screen: &ReviewScreen, review_id: u64) -> SheetSnapshot {
             .feedback
             .sheet_edit_draft()
             .map(|draft| draft.input.clone()),
+        provider_kind: screen.provider_kind,
+        provider_host: screen.provider_host.clone(),
         review,
         messages,
     }
@@ -639,6 +644,8 @@ fn sheet_author_line(
             "review-sheet",
             message.database_id.unwrap_or_default(),
             &message.author,
+            snapshot.provider_kind,
+            snapshot.provider_host.as_deref(),
             cx,
         )
     };
@@ -844,15 +851,19 @@ fn review_sheet_builder(
         // The title's line: the review as the list's row reads it. A
         // review the list no longer carries stands the empty title —
         // the sheet's body carries the quiet line.
-        let review = entity::read_weak(Some(&weak), cx, |screen| {
-            screen.feedback.reviews().and_then(|reviews| {
-                reviews
-                    .iter()
-                    .find(|review| review.id == review_id)
-                    .cloned()
-            })
+        let (review, provider_kind, provider_host) = entity::read_weak(Some(&weak), cx, |screen| {
+            (
+                screen.feedback.reviews().and_then(|reviews| {
+                    reviews
+                        .iter()
+                        .find(|review| review.id == review_id)
+                        .cloned()
+                }),
+                screen.provider_kind,
+                screen.provider_host.clone(),
+            )
         })
-        .flatten();
+        .unwrap_or_default();
         let title = review.map_or_else(
             || div().into_any_element(),
             |review| {
@@ -868,6 +879,8 @@ fn review_sheet_builder(
                         "review-sheet-title",
                         review_id,
                         &review.author,
+                        provider_kind,
+                        provider_host.as_deref(),
                         cx,
                     ))
                     .child(tag::review_state_tag(review.state, cx))
@@ -1299,6 +1312,7 @@ mod tests {
                             number: 12,
                             title: "Add a thing".to_owned(),
                             base: "main".to_owned(),
+                            head: String::new(),
                         },
                         gpui_kit::component::diff::DiffMode::Unified,
                         crate::comments::Reviewer::default(),

@@ -192,6 +192,25 @@ pub fn fetch_pull_ref(repo: &Path, remote: &str, number: u64) -> DiffslicerResul
     resolve_ref(repo, &pull_ref(number))
 }
 
+/// Fetch a merge request's head branch into [`pull_ref`].
+///
+/// GitLab's and Gitea's head fetch, where GitHub's `refs/pull/<number>/head`
+/// mirror does not exist: the head branch itself is fetched from the
+/// remote. The `+` forces the update: a force-pushed merge request moves
+/// its head backwards as readily as forwards.
+pub fn fetch_head_branch(
+    repo: &Path,
+    remote: &str,
+    branch: &str,
+    number: u64,
+) -> DiffslicerResult<String> {
+    ensure_ref(remote)?;
+    ensure_ref(branch)?;
+    let refspec = format!("+refs/heads/{branch}:{}", pull_ref(number));
+    git(repo, &["fetch", remote, &refspec])?;
+    resolve_ref(repo, &pull_ref(number))
+}
+
 /// Fetch `remote`'s `refs/heads/<branch>` into the checkout.
 ///
 /// The branch's latest commits land, and the remote-tracking ref
@@ -1544,6 +1563,23 @@ mod tests {
         let (_origin, work, _tip) = repo_with_pull_ref();
         let err = fetch_pull_ref(work.path(), "origin", 99).expect_err("no such PR");
         assert!(err.to_string().contains("refs/pull/99/head"), "{err}");
+    }
+
+    #[test]
+    fn a_head_branch_fetches_into_the_pull_ref() {
+        // The origin's `feature` branch is the merge request's head:
+        // GitLab's and Gitea's fetch lands its tip in diffslicer's own ref.
+        let (origin, work, tip) = repo_with_pull_ref();
+        let repo = work.path();
+        let sha = fetch_head_branch(repo, "origin", "feature", 1).expect("the fetch");
+        assert_eq!(sha, tip);
+        assert_eq!(
+            rev_parse_commit(repo, &pull_ref(1))
+                .expect("git runs")
+                .as_deref(),
+            Some(tip.as_str())
+        );
+        let _ = origin;
     }
 
     #[test]

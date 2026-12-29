@@ -38,7 +38,7 @@
 //! loop, the protocol, and the review flow stay here.
 //!
 //! The GitHub calls run on their own thread beside the worker —
-//! [`github_pool`]: they are stateless (the repo path and the stored
+//! [`provider_pool`]: they are stateless (the repo path and the stored
 //! sign-in carry them), so the open's burst of reads rides beside the
 //! split instead of queueing behind it, and a slow read never holds
 //! the worker's split hostage. [`WorkerHandle::send`] routes each job
@@ -65,9 +65,9 @@ use tokio::sync::watch;
 
 use crate::{autodownload::Notice, cache};
 
-mod github;
-mod github_pool;
 mod peek;
+mod provider;
+mod provider_pool;
 
 /// The repo watcher's polling period: how often each visible
 /// page re-reads the git state behind it — the branch list on the project
@@ -143,15 +143,19 @@ pub enum ReviewTarget {
     /// A branch's committed diff against the default branch,
     /// materialized in a temporary detached worktree.
     Branch { branch: String },
-    /// A GitHub pull request: its head commit — fetched from
-    /// GitHub's pull ref, the fork's head included — reviewed against
+    /// A forge pull/merge request: its head commit — fetched from
+    /// GitHub's pull ref (the fork's head included) or, on GitLab
+    /// and Gitea, from the head branch itself — reviewed against
     /// its base branch's branching point, in the same worktree a
-    /// branch review uses. `title` names the PR in the header;
-    /// `base` is the branch it merges into.
+    /// branch review uses. `title` names the request in the
+    /// header; `base` is the branch it merges into, `head` the
+    /// branch its head lives on.
     PullRequest {
         number: u64,
         title: String,
         base: String,
+        #[serde(default)]
+        head: String,
     },
 }
 
@@ -316,27 +320,29 @@ pub enum Job {
         run_id: u64,
         reply: oneshot::Sender<Outcome>,
     },
-    /// Re-run the workflow runs standing behind `check_suite_ids` —
-    /// the suites the head's failed or cancelled checks carry — on
-    /// `repo`: every job of each run (`failed_only` false) or only the
-    /// failed ones (true). The runs resolve through the suite chain at
-    /// the job; GitHub answers `201` when a re-run queues and starts,
-    /// and a run that will not re-run refuses as the outcome's
-    /// complaint — the screen toasts the refusal.
+    /// Re-run the failed or cancelled `checks` on `repo`: every job of
+    /// the runs standing behind them (`failed_only` false) or only the
+    /// failed ones (true). The provider resolves whatever scope its
+    /// API re-runs in — GitHub's workflow runs behind the checks'
+    /// suites, GitLab's jobs directly; a run that will not re-run
+    /// refuses as the outcome's complaint — the screen toasts it.
     RerunWorkflowRuns {
         repo: PathBuf,
-        check_suite_ids: Vec<u64>,
+        checks: Vec<CheckRun>,
         failed_only: bool,
         reply: oneshot::Sender<Outcome>,
     },
     /// Set the review thread `thread_id` carries resolved or
-    /// unresolved — the whole thread stands or falls together. The
-    /// thread's node ID is global: no repository-scoped URL, the client
-    /// rides the stored sign-in alone. GitHub may refuse a reviewer
-    /// without the repository's write access — the refusal answers as
-    /// the outcome's complaint, and the screen reverts its optimistic
+    /// unresolved — the whole thread stands or falls together.
+    /// `repo` and `number` scope the call for providers whose
+    /// threads are repository-scoped (GitHub's node ID is global,
+    /// and ignores them). A provider may refuse a reviewer without
+    /// the repository's write access — the refusal answers as the
+    /// outcome's complaint, and the screen reverts its optimistic
     /// stand and toasts it.
     ResolveThread {
+        repo: PathBuf,
+        number: u64,
         thread_id: String,
         resolved: bool,
         reply: oneshot::Sender<Outcome>,
@@ -360,6 +366,7 @@ pub enum Job {
     /// reverts its stand and toasts it.
     DeleteReviewComment {
         repo: PathBuf,
+        number: u64,
         database_id: u64,
         reply: oneshot::Sender<Outcome>,
     },
@@ -370,6 +377,7 @@ pub enum Job {
     /// reverts its stand and toasts it.
     UpdateReviewComment {
         repo: PathBuf,
+        number: u64,
         database_id: u64,
         body: String,
         reply: oneshot::Sender<Outcome>,
@@ -392,6 +400,7 @@ pub enum Job {
     /// refusal reverts it through the refetch and toasts.
     DeletePullRequestComment {
         repo: PathBuf,
+        number: u64,
         comment_id: u64,
         reply: oneshot::Sender<Outcome>,
     },
@@ -402,6 +411,7 @@ pub enum Job {
     /// body and toasts.
     UpdatePullRequestComment {
         repo: PathBuf,
+        number: u64,
         comment_id: u64,
         body: String,
         reply: oneshot::Sender<Outcome>,
@@ -540,13 +550,13 @@ pub enum Job {
 }
 
 impl Job {
-    /// Whether the job rides the GitHub pool's inbox rather than the
+    /// Whether the job rides the provider pool's inbox rather than the
     /// worker's: every GitHub job but the pull-request list — the one
     /// whose "no project is open" guard reads the session, which lives
     /// on the worker. The pool's jobs are stateless: the repo path and
     /// the stored sign-in carry them all, so they run beside the split
     /// instead of queueing behind it.
-    const fn is_github_pool(&self) -> bool {
+    const fn is_provider_pool(&self) -> bool {
         matches!(
             self,
             Self::FetchPullRequestDiscussion { .. }
@@ -956,13 +966,13 @@ pub enum Outcome {
 }
 
 /// The UI-side handle: clone-free sends into the worker's inbox and
-/// the GitHub pool's. Every screen that dispatches jobs holds a clone —
-/// one inbox each, one thread each. [`Job::is_github_pool`] decides
+/// the provider pool's. Every screen that dispatches jobs holds a clone —
+/// one inbox each, one thread each. [`Job::is_provider_pool`] decides
 /// the inbox at the send, so no caller weighs the split.
 #[derive(Clone)]
 pub struct WorkerHandle {
     tx: Sender<Job>,
-    github_tx: Sender<Job>,
+    provider_tx: Sender<Job>,
 }
 
 impl WorkerHandle {
@@ -971,15 +981,15 @@ impl WorkerHandle {
     /// is gone — the app should treat that as fatal-ish and notify,
     /// though in practice it never is.
     pub fn send(&self, job: Job) -> bool {
-        if job.is_github_pool() {
-            self.github_tx.send(job).is_ok()
+        if job.is_provider_pool() {
+            self.provider_tx.send(job).is_ok()
         } else {
             self.tx.send(job).is_ok()
         }
     }
 }
 
-/// Start the worker thread and the GitHub pool beside it. Both outlive
+/// Start the worker thread and the provider pool beside it. Both outlive
 /// every view: they exit when their inbox senders are dropped (app
 /// shutdown).
 pub fn spawn() -> WorkerHandle {
@@ -988,8 +998,8 @@ pub fn spawn() -> WorkerHandle {
         .name("diffslicer-review".to_owned())
         .spawn(move || run(&rx))
         .expect("the review worker thread spawns");
-    let github_tx = github_pool::spawn();
-    WorkerHandle { tx, github_tx }
+    let provider_tx = provider_pool::spawn();
+    WorkerHandle { tx, provider_tx }
 }
 
 /// A worker handle that accepts jobs but never answers them: both
@@ -1012,9 +1022,9 @@ pub fn spawn() -> WorkerHandle {
 pub fn spawn_silent() -> WorkerHandle {
     let (tx, rx) = mpsc::channel();
     std::mem::forget(rx);
-    let (github_tx, github_rx) = mpsc::channel();
+    let (provider_tx, github_rx) = mpsc::channel();
     std::mem::forget(github_rx);
-    WorkerHandle { tx, github_tx }
+    WorkerHandle { tx, provider_tx }
 }
 
 /// A worker already gone at the door: the inbox's receiver is dropped,
@@ -1026,9 +1036,9 @@ pub fn spawn_silent() -> WorkerHandle {
 pub fn spawn_dead() -> WorkerHandle {
     let (tx, rx) = mpsc::channel();
     drop(rx);
-    let (github_tx, github_rx) = mpsc::channel();
+    let (provider_tx, github_rx) = mpsc::channel();
     drop(github_rx);
-    WorkerHandle { tx, github_tx }
+    WorkerHandle { tx, provider_tx }
 }
 
 /// Drain the inbox down to one job — but not simply the latest: the
@@ -1048,7 +1058,7 @@ fn next_job(rx: &Receiver<Job>, first: Job) -> Job {
 
 /// A current-thread runtime with every driver: the core's pipeline uses
 /// `tokio::process` and tasks, all of which run fine on one thread — and
-/// the `!Send` split futures never leave it. The GitHub pool rides the
+/// the `!Send` split futures never leave it. The provider pool rides the
 /// same builder on its own thread: its jobs are network-bound awaits,
 /// and one thread drives them all in arrival order.
 pub fn worker_runtime() -> Option<tokio::runtime::Runtime> {
@@ -1180,7 +1190,7 @@ fn run_job(runtime: &tokio::runtime::Runtime, session: &mut Option<ProjectSessio
             // The pull-request list: the one GitHub job that rides the
             // worker — its "no project is open" guard reads the
             // session, which lives here.
-            github::dispatch_pull_list_job(runtime, session.is_some(), &repo, reply);
+            provider::dispatch_pull_list_job(runtime, session.is_some(), &repo, reply);
         }
         Job::FetchPullRequestDiscussion { .. }
         | Job::FetchPullRequestReviews { .. }
@@ -1676,6 +1686,7 @@ async fn review_refs(
             number,
             title: _,
             base,
+            head,
         } => {
             // The base: the PR's base branch when the checkout
             // carries it, the default branch otherwise — a local read,
@@ -1687,10 +1698,12 @@ async fn review_refs(
                 });
             }
             // The head: GitHub's pull ref for the PR — the fork's
-            // head commit included — fetched into diffslicer's own ref
-            // and resolved to its commit.
+            // head commit included — or, on GitLab and Gitea, the
+            // head branch itself. Either fetch lands in diffslicer's
+            // own ref and resolves to its commit.
             observer.emit(ReviewProgress::FetchingPullHead { number: *number });
             let number = *number;
+            let head_branch = head.clone();
             let (base_check, head) = tokio::join!(
                 tokio::task::spawn_blocking({
                     let repo = repo.to_path_buf();
@@ -1700,7 +1713,7 @@ async fn review_refs(
                 }),
                 tokio::task::spawn_blocking({
                     let repo = repo.to_path_buf();
-                    move || git::fetch_pull_ref(&repo, git::GITHUB_REMOTE, number)
+                    move || fetch_pull_head(&repo, number, &head_branch)
                 }),
             );
             // The base check's verdict answers first: a base the
@@ -1755,6 +1768,37 @@ fn pr_base_ref(repo: &std::path::Path, base: &str) -> Result<String, String> {
         }
     }
     git::default_branch_ref(repo).map_err(|err| format!("cannot resolve the default branch: {err}"))
+}
+
+/// The head commit of pull request `number`, fetched into
+/// diffslicer's own ref by whichever forge the origin names:
+/// GitHub's `refs/pull/<number>/head` mirror (the fork's head
+/// included), or the head branch itself on GitLab and Gitea, which
+/// carry no such mirror. An origin no forge serves fetches the pull
+/// ref, the historical stand: the fetch fails in as many words.
+fn fetch_pull_head(
+    repo: &std::path::Path,
+    number: u64,
+    head_branch: &str,
+) -> diffslicer_core::DiffslicerResult<String> {
+    let kind = git::remote_url(repo, git::GITHUB_REMOTE)
+        .as_deref()
+        .and_then(|url| {
+            diffslicer_core::provider::parse_remote_with_gitea_instances(
+                url,
+                &crate::gitea_auth::instance_base_urls(),
+            )
+        })
+        .map(|remote| remote.kind);
+    match kind {
+        Some(diffslicer_core::provider::ProviderKind::Github) | None => {
+            git::fetch_pull_ref(repo, git::GITHUB_REMOTE, number)
+        }
+        Some(_) if head_branch.trim().is_empty() => Err(diffslicer_core::DiffslicerError::Git(
+            format!("pull request #{number} reports no head branch to fetch"),
+        )),
+        Some(_) => git::fetch_head_branch(repo, git::GITHUB_REMOTE, head_branch, number),
+    }
 }
 
 /// Refuse a pull-request review whose base branch the checkout has
@@ -2564,6 +2608,7 @@ mod tests {
             number,
             title: "Add a blob".to_owned(),
             base: "main".to_owned(),
+            head: "feature".to_owned(),
         }
     }
 

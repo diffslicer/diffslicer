@@ -305,6 +305,7 @@ impl ReviewScreen {
         let (tx, rx) = futures::channel::oneshot::channel();
         if !self.worker.send(worker::Job::UpdatePullRequestComment {
             repo,
+            number: self.pr_number().unwrap_or(0),
             comment_id,
             body: new_body,
             reply: tx,
@@ -384,6 +385,7 @@ impl ReviewScreen {
         let (tx, rx) = futures::channel::oneshot::channel();
         if !self.worker.send(worker::Job::DeletePullRequestComment {
             repo,
+            number: self.pr_number().unwrap_or(0),
             comment_id,
             reply: tx,
         }) {

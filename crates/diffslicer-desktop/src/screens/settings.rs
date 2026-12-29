@@ -16,7 +16,7 @@ use futures::{StreamExt as _, channel::oneshot};
 use gpui_kit::{
     AppContext as _, Context, Entity, IntoElement, Render, SharedString, WeakEntity, Window,
     component::{
-        ActiveTheme as _, IconName, Sizable as _,
+        ActiveTheme as _, Disableable as _, IconName, Sizable as _,
         button::{Button, ButtonVariants as _},
         h_flex,
         input::{Input, InputEvent, InputState},
@@ -37,7 +37,7 @@ use secrecy::{ExposeSecret as _, SecretString};
 use crate::{
     app::{DiffslicerApp, Toast},
     config::{self, LspServerDraft},
-    entity, github_auth,
+    entity, gitea_auth, github_auth, gitlab_auth,
     settings::{DiffModePref, TestsFilter},
     ui,
     update::{self, CheckOutcome, InstallTarget, UpdateView},
@@ -372,13 +372,41 @@ impl ServerDraft {
     }
 }
 
-/// The GitHub sign-in state the page shows: signed out, a device flow
-/// mid-flight (the codes waiting to be typed), or signed in — carrying
-/// the login the account goes by. No credential is typed anywhere:
-/// the flow issues it and the store keeps it. The page snapshots the
-/// state per frame, so it clones.
+/// The device-flow forges the sign-in pages drive: GitHub and GitLab
+/// both sign in by device code; Gitea takes a pasted token instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forge {
+    Github,
+    Gitlab,
+}
+
+impl Forge {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Github => "GitHub",
+            Self::Gitlab => "GitLab",
+        }
+    }
+}
+
+/// One device-flow attempt's answer, in the shape both forges share:
+/// the codes to type, then the ending — the login when it stands, or
+/// the reason there is none.
+enum SignInEvent {
+    Prompt {
+        user_code: String,
+        verification_uri: String,
+    },
+    Finished(Result<Option<String>, String>),
+}
+
+/// The device-flow sign-in state a page shows: signed out, a device
+/// flow mid-flight (the codes waiting to be typed), or signed in —
+/// carrying the login the account goes by. No credential is typed
+/// anywhere: the flow issues it and the store keeps it. The page
+/// snapshots the state per frame, so it clones.
 #[derive(Clone)]
-enum GithubAuthView {
+enum DeviceAuthView {
     /// No stored sign-in: the page offers the sign-in.
     SignedOut,
     /// The device-code request is on its way; the page waits for the
@@ -416,7 +444,18 @@ pub struct SettingsScreen {
     api_key: Entity<InputState>,
     /// The GitHub sign-in state the page shows: seeded from the store
     /// at construction, driven by the sign-in's events after.
-    github_auth: GithubAuthView,
+    github_auth: DeviceAuthView,
+    /// The GitLab sign-in state, the same shape as GitHub's.
+    gitlab_auth: DeviceAuthView,
+    /// The Gitea sign-ins that stand, one per instance host.
+    gitea_instances: Vec<gitea_auth::GiteaAuth>,
+    /// The instance URL of the Gitea sign-in form (a web root, e.g.
+    /// `https://git.example.com`).
+    gitea_instance_url: Entity<InputState>,
+    /// The token of the Gitea sign-in form, masked.
+    gitea_token: Entity<InputState>,
+    /// A Gitea validation is on its thread; the form stands down.
+    gitea_signing_in: bool,
     /// The update check's state the About page shows: idle until the
     /// page's button (or a failed install) drives it.
     update: UpdateView,
@@ -448,9 +487,15 @@ impl SettingsScreen {
         });
         // The GitHub sign-in stands (or does not) in its own store —
         // the config file holds no credential.
-        let github_auth = github_auth::load().map_or(GithubAuthView::SignedOut, |auth| {
-            GithubAuthView::SignedIn { login: auth.login }
+        let github_auth = github_auth::load().map_or(DeviceAuthView::SignedOut, |auth| {
+            DeviceAuthView::SignedIn { login: auth.login }
         });
+        let gitlab_auth = gitlab_auth::load().map_or(DeviceAuthView::SignedOut, |auth| {
+            DeviceAuthView::SignedIn { login: auth.login }
+        });
+        let gitea_instances = gitea_auth::load_all();
+        let gitea_instance_url = cx.new(|cx| InputState::new(window, cx));
+        let gitea_token = cx.new(|cx| InputState::new(window, cx).masked(true));
         // The effective list: the merge already folded the defaults in —
         // the editor shows exactly what the app would run with. Sorted by
         // name so the rows do not shuffle between opens (the map's
@@ -473,6 +518,11 @@ impl SettingsScreen {
             servers,
             api_key,
             github_auth,
+            gitlab_auth,
+            gitea_instances,
+            gitea_instance_url,
+            gitea_token,
+            gitea_signing_in: false,
             update: UpdateView::Idle,
             settings_state,
         }
@@ -575,30 +625,75 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// The sign-in button: start the device flow — the thread runs the
-    /// poll, its events drain into the page's state, and the root
-    /// re-fetches the open project's pull requests once the sign-in
-    /// stands. A sign-in already running speaks for itself.
-    pub fn start_github_sign_in(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.github_auth, GithubAuthView::SignedOut) {
+    /// The sign-in button for `forge`: start its device flow — the
+    /// thread runs the poll, its events drain into the page's state,
+    /// and the root re-fetches the open project's pull requests once
+    /// the sign-in stands. A sign-in already running speaks for itself.
+    pub fn start_forge_sign_in(&mut self, forge: Forge, cx: &mut Context<Self>) {
+        let view = match forge {
+            Forge::Github => &self.github_auth,
+            Forge::Gitlab => &self.gitlab_auth,
+        };
+        if !matches!(view, DeviceAuthView::SignedOut) {
             return;
         }
-        self.github_auth = GithubAuthView::Starting;
-        let events = github_auth::start_sign_in();
-        Self::drain_sign_in(events, cx);
+        match forge {
+            Forge::Github => self.github_auth = DeviceAuthView::Starting,
+            Forge::Gitlab => self.gitlab_auth = DeviceAuthView::Starting,
+        }
+        match forge {
+            Forge::Github => {
+                let events = github_auth::start_sign_in().map(|event| match event {
+                    github_auth::SignInEvent::Prompt {
+                        user_code,
+                        verification_uri,
+                    } => SignInEvent::Prompt {
+                        user_code,
+                        verification_uri,
+                    },
+                    github_auth::SignInEvent::Finished(result) => {
+                        SignInEvent::Finished(result.map(|auth| auth.login))
+                    }
+                });
+                Self::drain_sign_in(forge, events, cx);
+            }
+            Forge::Gitlab => {
+                let events = gitlab_auth::start_sign_in().map(|event| match event {
+                    gitlab_auth::SignInEvent::Prompt {
+                        user_code,
+                        verification_uri,
+                    } => SignInEvent::Prompt {
+                        user_code,
+                        verification_uri,
+                    },
+                    gitlab_auth::SignInEvent::Finished(result) => {
+                        SignInEvent::Finished(result.map(|auth| auth.login))
+                    }
+                });
+                Self::drain_sign_in(forge, events, cx);
+            }
+        }
         cx.notify();
     }
 
-    /// The sign-out button: forget the stored sign-in — the
-    /// pull-request list reads with no credential until the next
+    /// The sign-out button for `forge`: forget the stored sign-in —
+    /// the pull-request list reads with no credential until the next
     /// sign-in.
-    pub fn sign_out_github(&mut self, cx: &mut Context<Self>) {
-        github_auth::clear();
-        self.github_auth = GithubAuthView::SignedOut;
+    pub fn sign_out_forge(&mut self, forge: Forge, cx: &mut Context<Self>) {
+        match forge {
+            Forge::Github => {
+                github_auth::clear();
+                self.github_auth = DeviceAuthView::SignedOut;
+            }
+            Forge::Gitlab => {
+                gitlab_auth::clear();
+                self.gitlab_auth = DeviceAuthView::SignedOut;
+            }
+        }
         crate::app::toast(
             self.weak.as_ref(),
             Toast::Info,
-            "the GitHub sign-in is forgotten",
+            format!("the {} sign-in is forgotten", forge.name()),
             cx,
         );
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
@@ -610,9 +705,11 @@ impl SettingsScreen {
     /// Drain a sign-in attempt's events into the page's state: the
     /// prompt lands the user code on the screen, the ending carries the
     /// stored sign-in (or the reason there is none), and a sign-in
-    /// that stands lets the root refresh whatever it unlocks.
+    /// that stands lets the root refresh whatever it unlocks. GitHub
+    /// and GitLab spell their events alike, so one drain serves both.
     fn drain_sign_in(
-        mut events: futures::channel::mpsc::UnboundedReceiver<github_auth::SignInEvent>,
+        forge: Forge,
+        mut events: impl futures::stream::Stream<Item = SignInEvent> + Unpin + 'static,
         cx: &Context<Self>,
     ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -621,27 +718,36 @@ impl SettingsScreen {
                     break;
                 };
                 let live = screen.update(cx, |screen, cx| {
+                    let set_view = |screen: &mut Self, view: DeviceAuthView| match forge {
+                        Forge::Github => screen.github_auth = view,
+                        Forge::Gitlab => screen.gitlab_auth = view,
+                    };
                     match event {
-                        github_auth::SignInEvent::Prompt {
+                        SignInEvent::Prompt {
                             user_code,
                             verification_uri,
                         } => {
-                            screen.github_auth = GithubAuthView::Waiting {
-                                user_code,
-                                verification_uri,
-                            };
+                            set_view(
+                                screen,
+                                DeviceAuthView::Waiting {
+                                    user_code,
+                                    verification_uri,
+                                },
+                            );
                             cx.notify();
                         }
-                        github_auth::SignInEvent::Finished(result) => match result {
-                            Ok(auth) => {
-                                let login = auth.login.clone();
-                                screen.github_auth = GithubAuthView::SignedIn { login: auth.login };
+                        SignInEvent::Finished(result) => match result {
+                            Ok(login) => {
+                                let login_for_toast = login.clone();
+                                set_view(screen, DeviceAuthView::SignedIn { login });
                                 crate::app::toast(
                                     screen.weak.as_ref(),
                                     Toast::Success,
-                                    login.map_or_else(
-                                        || "signed in to GitHub".to_owned(),
-                                        |login| format!("signed in to GitHub as @{login}"),
+                                    login_for_toast.map_or_else(
+                                        || format!("signed in to {}", forge.name()),
+                                        |login| {
+                                            format!("signed in to {} as @{login}", forge.name())
+                                        },
                                     ),
                                     cx,
                                 );
@@ -653,7 +759,7 @@ impl SettingsScreen {
                                 });
                             }
                             Err(message) => {
-                                screen.github_auth = GithubAuthView::SignedOut;
+                                set_view(screen, DeviceAuthView::SignedOut);
                                 crate::app::toast(screen.weak.as_ref(), Toast::Error, message, cx);
                             }
                         },
@@ -666,6 +772,96 @@ impl SettingsScreen {
             }
         })
         .detach();
+    }
+
+    /// The Gitea sign-in button: validate the pasted token against
+    /// the instance URL on its own thread. The API root rides the
+    /// URL as written when it already names one, and stands as
+    /// `https://{host}/api/v1` behind a web root otherwise.
+    pub fn start_gitea_sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.gitea_signing_in {
+            return;
+        }
+        let instance = self.gitea_instance_url.read(cx).value().to_string();
+        let token = self.gitea_token.read(cx).value().to_string();
+        let instance = instance.trim().trim_end_matches('/');
+        if instance.is_empty() || token.trim().is_empty() {
+            crate::app::toast(
+                self.weak.as_ref(),
+                Toast::Error,
+                "enter the instance URL and a Gitea token first",
+                cx,
+            );
+            return;
+        }
+        let base_url = if instance.ends_with("/api/v1") {
+            instance.to_owned()
+        } else {
+            format!("{instance}/api/v1")
+        };
+        self.gitea_signing_in = true;
+        let events = gitea_auth::start_sign_in(base_url, SecretString::from(token));
+        Self::drain_gitea_sign_in(events, cx);
+        cx.notify();
+    }
+
+    /// Drain a Gitea validation: a token that names its account
+    /// stands in the instances list and unlocks the pull-request
+    /// list; a refusal toasts and the form stands back up.
+    fn drain_gitea_sign_in(
+        mut events: futures::channel::mpsc::UnboundedReceiver<gitea_auth::GiteaSignIn>,
+        cx: &Context<Self>,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            if let Some(result) = events.next().await {
+                let Some(screen) = this.upgrade() else {
+                    return;
+                };
+                screen.update(cx, |screen, cx| {
+                    screen.gitea_signing_in = false;
+                    match result {
+                        Ok(auth) => {
+                            let login = auth.login;
+                            screen.gitea_instances = gitea_auth::load_all();
+                            crate::app::toast(
+                                screen.weak.as_ref(),
+                                Toast::Success,
+                                login.map_or_else(
+                                    || "signed in to Gitea".to_owned(),
+                                    |login| format!("signed in to Gitea as @{login}"),
+                                ),
+                                cx,
+                            );
+                            entity::with_weak(screen.weak.as_ref(), cx, |root, cx| {
+                                root.refresh_project_pull_requests(cx);
+                            });
+                        }
+                        Err(message) => {
+                            crate::app::toast(screen.weak.as_ref(), Toast::Error, message, cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Forget the Gitea sign-in for `host` — the instance's row
+    /// leaves the list until a token stands again.
+    pub fn sign_out_gitea(&mut self, host: &str, cx: &mut Context<Self>) {
+        gitea_auth::clear_for_host(host);
+        self.gitea_instances = gitea_auth::load_all();
+        crate::app::toast(
+            self.weak.as_ref(),
+            Toast::Info,
+            format!("the Gitea sign-in for {host} is forgotten"),
+            cx,
+        );
+        entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
+            root.refresh_project_pull_requests(cx);
+        });
+        cx.notify();
     }
 
     /// The About page's check button: ask GitHub now — the cache does
@@ -919,6 +1115,8 @@ impl Render for SettingsScreen {
                                 cx,
                             ),
                             github_page(self.weak_self.as_ref(), cx),
+                            gitlab_page(self.weak_self.as_ref(), cx),
+                            gitea_page(self.weak_self.as_ref(), cx),
                             language_servers_page(self.weak_self.as_ref(), cx),
                             ui_page(self.weak.as_ref(), cx),
                             about_page(self.weak_self.as_ref(), cx),
@@ -1204,14 +1402,37 @@ fn github_page(
     weak_self: Option<&WeakEntity<SettingsScreen>>,
     cx: &Context<SettingsScreen>,
 ) -> SettingPage {
+    device_auth_page(Forge::Github, weak_self, cx)
+}
+
+/// The GitLab page: the same device-flow shape as GitHub's, against
+/// `gitlab.com` — the sign-in unlocks the merge-request list on
+/// GitLab repositories.
+fn gitlab_page(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    cx: &Context<SettingsScreen>,
+) -> SettingPage {
+    device_auth_page(Forge::Gitlab, weak_self, cx)
+}
+
+/// One device-flow forge's page: the sign-in's state and the button
+/// that drives it.
+fn device_auth_page(
+    forge: Forge,
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    cx: &Context<SettingsScreen>,
+) -> SettingPage {
     let muted = cx.theme().muted_foreground;
-    SettingPage::new("GitHub")
+    SettingPage::new(forge.name())
         .icon(IconName::Github)
-        .description(
-            "Sign in with GitHub to unlock the pull-request list on GitHub \
-             repositories. The sign-in runs through GitHub's OAuth device flow.",
-        )
-        .groups(vec![github_account_group(weak_self, muted)])
+        .description(format!(
+            "Sign in with {} to unlock the pull-request list on {} \
+             repositories. The sign-in runs through {}'s OAuth device flow.",
+            forge.name(),
+            forge.name(),
+            forge.name()
+        ))
+        .groups(vec![device_auth_group(forge, weak_self, muted)])
 }
 
 /// The account group: the sign-in's state and the controls that drive
@@ -1221,7 +1442,8 @@ fn github_page(
 /// each with a copy control: gpui's labels are no more selectable
 /// than this, so the buttons are how the reviewer carries the code to
 /// the browser.
-fn github_account_group(
+fn device_auth_group(
+    forge: Forge,
     weak_self: Option<&WeakEntity<SettingsScreen>>,
     muted: gpui_kit::Hsla,
 ) -> SettingGroup {
@@ -1231,21 +1453,24 @@ fn github_account_group(
         .item(SettingItem::render(move |_options, _window, cx| {
             // Snapshot the state once per frame — the element builds
             // from owned data, so the handlers can be 'static.
-            let view = entity::read_weak(weak.as_ref(), cx, |screen| screen.github_auth.clone())
-                .unwrap_or(GithubAuthView::SignedOut);
+            let view = entity::read_weak(weak.as_ref(), cx, |screen| match forge {
+                Forge::Github => screen.github_auth.clone(),
+                Forge::Gitlab => screen.gitlab_auth.clone(),
+            })
+            .unwrap_or(DeviceAuthView::SignedOut);
 
             match view {
-                GithubAuthView::SignedOut => v_flex().gap_2().child(status_line(
+                DeviceAuthView::SignedOut => v_flex().gap_2().child(status_line(
                     "Not signed in",
-                    Some(sign_in_button(weak.clone())),
+                    Some(sign_in_button(forge, weak.clone())),
                     muted,
                 )),
-                GithubAuthView::Starting => v_flex().gap_2().child(status_line(
-                    "Starting the GitHub sign-in…",
+                DeviceAuthView::Starting => v_flex().gap_2().child(status_line(
+                    &format!("Starting the {} sign-in…", forge.name()),
                     None::<Button>,
                     muted,
                 )),
-                GithubAuthView::Waiting {
+                DeviceAuthView::Waiting {
                     user_code,
                     verification_uri,
                 } => v_flex()
@@ -1253,7 +1478,10 @@ fn github_account_group(
                     .child(status_line(
                         &format!("Visit {verification_uri} and enter the code"),
                         Some(ui::copy::copy_button(
-                            "copy-github-uri",
+                            match forge {
+                                Forge::Github => "copy-github-uri",
+                                Forge::Gitlab => "copy-gitlab-uri",
+                            },
                             verification_uri,
                             "Copy the verification URL",
                         )),
@@ -1270,7 +1498,10 @@ fn github_account_group(
                                     .child(user_code.clone()),
                             )
                             .child(ui::copy::copy_button(
-                                "copy-github-user-code",
+                                match forge {
+                                    Forge::Github => "copy-github-user-code",
+                                    Forge::Gitlab => "copy-gitlab-user-code",
+                                },
                                 user_code,
                                 "Copy the code",
                             )),
@@ -1281,14 +1512,14 @@ fn github_account_group(
                             .text_color(muted)
                             .child("Waiting for you to authorize…"),
                     ),
-                GithubAuthView::SignedIn { login } => {
+                DeviceAuthView::SignedIn { login } => {
                     let status = login.map_or_else(
                         || "Signed in".to_owned(),
                         |login| format!("Signed in as @{login}"),
                     );
                     v_flex().gap_2().child(status_line(
                         &status,
-                        Some(sign_out_button(weak.clone())),
+                        Some(sign_out_button(forge, weak.clone())),
                         muted,
                     ))
                 }
@@ -1297,21 +1528,138 @@ fn github_account_group(
         .footer(move |_window, _cx| {
             v_flex()
                 .gap_1()
-                .child(div().text_sm().text_color(muted).child(
-                    "The sign-in runs through GitHub's OAuth device flow: diffslicer asks \
-                     GitHub for a code, the browser opens the verification page, and \
-                     the poll lands an access token — kept in its own file under the \
-                     config directory, never in the config file itself.",
-                ))
+                .child(div().text_sm().text_color(muted).child(format!(
+                    "The sign-in runs through {}'s OAuth device flow: diffslicer asks \
+                 {} for a code, the browser opens the verification page, and \
+                 the poll lands an access token — kept in its own file under the \
+                 config directory, never in the config file itself.",
+                    forge.name(),
+                    forge.name()
+                )))
         })
 }
 
+/// The Gitea page: the instances that stand a sign-in, and the form
+/// that adds one. Gitea has no device flow, so the reviewer pastes a
+/// token the instance issued; it is validated against the instance
+/// before it stands.
+fn gitea_page(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    cx: &Context<SettingsScreen>,
+) -> SettingPage {
+    let muted = cx.theme().muted_foreground;
+    SettingPage::new("Gitea")
+        .icon(IconName::Github)
+        .description(
+            "Sign in to a Gitea instance to unlock the pull-request list on \
+             its repositories — gitea.com or a self-hosted one. Paste a \
+             personal access token the instance issued.",
+        )
+        .groups(vec![
+            gitea_instances_group(weak_self, muted),
+            gitea_sign_in_group(weak_self, cx),
+        ])
+}
+
+fn gitea_instances_group(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    muted: gpui_kit::Hsla,
+) -> SettingGroup {
+    let weak = weak_self.cloned();
+    SettingGroup::new()
+        .title("Instances")
+        .item(SettingItem::render(move |_options, _window, cx| {
+            let instances = entity::read_weak(weak.as_ref(), cx, |screen| {
+                screen
+                    .gitea_instances
+                    .iter()
+                    .map(|auth| {
+                        (
+                            gitea_auth::host_of(&auth.base_url).unwrap_or_default(),
+                            auth.base_url.clone(),
+                            auth.login.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default();
+            if instances.is_empty() {
+                return v_flex()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child("No Gitea instance signed in"),
+                    )
+                    .into_any_element();
+            }
+            v_flex()
+                .gap_2()
+                .children(instances.into_iter().map(|(host, base_url, login)| {
+                    let status = login.map_or_else(
+                        || base_url.clone(),
+                        |login| format!("{base_url} — @{login}"),
+                    );
+                    status_line(
+                        status,
+                        Some(gitea_sign_out_button(host, weak.clone())),
+                        muted,
+                    )
+                }))
+                .into_any_element()
+        }))
+}
+
+fn gitea_sign_in_group(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    _cx: &Context<SettingsScreen>,
+) -> SettingGroup {
+    let weak = weak_self.cloned();
+    SettingGroup::new()
+        .title("Sign in")
+        .item(SettingItem::render(move |_options, _window, cx| {
+            let Some((url_input, token_input, signing_in)) =
+                entity::read_weak(weak.as_ref(), cx, |screen| {
+                    (
+                        screen.gitea_instance_url.clone(),
+                        screen.gitea_token.clone(),
+                        screen.gitea_signing_in,
+                    )
+                })
+            else {
+                return v_flex().into_any_element();
+            };
+            let weak = weak.clone();
+            v_flex()
+                .gap_2()
+                .child(div().text_sm().child("Instance URL"))
+                .child(Input::new(&url_input).w(rems(16.)))
+                .child(div().text_sm().child("Token"))
+                .child(Input::new(&token_input).w(rems(16.)).mask_toggle())
+                .child(
+                    Button::new("sign-in-gitea")
+                        .label(if signing_in {
+                            "Validating…"
+                        } else {
+                            "Sign in with token"
+                        })
+                        .disabled(signing_in)
+                        .on_click(move |_, _, cx| {
+                            entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                                screen.start_gitea_sign_in(cx);
+                            });
+                        }),
+                )
+                .into_any_element()
+        }))
+}
+
 /// A row's standing shape: the status text and, when one stands, the
-/// control beside it — status left, control right. The GitHub account
-/// and the updates group both ride it. The control rides any element —
-/// the sign-in button and the copy control alike.
+/// control beside it — status left, control right. The forge account
+/// pages and the updates group both ride it. The control rides any
+/// element — the sign-in button and the copy control alike.
 fn status_line(
-    status: &str,
+    status: impl Into<String>,
     control: Option<impl IntoElement>,
     muted: gpui_kit::Hsla,
 ) -> impl IntoElement {
@@ -1319,29 +1667,40 @@ fn status_line(
         .items_center()
         .justify_between()
         .gap_2()
-        .child(div().text_sm().text_color(muted).child(status.to_owned()))
+        .child(div().text_sm().text_color(muted).child(status.into()))
         .when_some(control, gpui_kit::ParentElement::child)
 }
 
-/// The sign-in button: starts the device flow through the screen's
-/// handle.
-fn sign_in_button(weak: Option<WeakEntity<SettingsScreen>>) -> Button {
-    Button::new("sign-in-github")
-        .label("Sign in with GitHub")
+/// The sign-out button: forgets the stored sign-in.
+fn sign_out_button(forge: Forge, weak: Option<WeakEntity<SettingsScreen>>) -> Button {
+    Button::new(format!("sign-out-{}", forge.name().to_ascii_lowercase()))
+        .label("Sign out")
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
-                screen.start_github_sign_in(cx);
+                screen.sign_out_forge(forge, cx);
             });
         })
 }
 
-/// The sign-out button: forgets the stored sign-in.
-fn sign_out_button(weak: Option<WeakEntity<SettingsScreen>>) -> Button {
-    Button::new("sign-out-github")
+/// The Gitea sign-out button for one instance.
+fn gitea_sign_out_button(host: String, weak: Option<WeakEntity<SettingsScreen>>) -> Button {
+    Button::new(format!("sign-out-gitea-{host}"))
         .label("Sign out")
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
-                screen.sign_out_github(cx);
+                screen.sign_out_gitea(&host, cx);
+            });
+        })
+}
+
+/// The sign-in button: starts the device flow through the screen's
+/// handle.
+fn sign_in_button(forge: Forge, weak: Option<WeakEntity<SettingsScreen>>) -> Button {
+    Button::new(format!("sign-in-{}", forge.name().to_ascii_lowercase()))
+        .label(format!("Sign in with {}", forge.name()))
+        .on_click(move |_, _, cx| {
+            entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                screen.start_forge_sign_in(forge, cx);
             });
         })
 }
@@ -2388,13 +2747,13 @@ mod tests {
         screen.update(cx, |screen, _| screen.set_weak_self(weak_self));
 
         let states = [
-            GithubAuthView::SignedOut,
-            GithubAuthView::Starting,
-            GithubAuthView::Waiting {
+            DeviceAuthView::SignedOut,
+            DeviceAuthView::Starting,
+            DeviceAuthView::Waiting {
                 user_code: "WDJB-MJHT".to_owned(),
                 verification_uri: "https://github.com/login/device".to_owned(),
             },
-            GithubAuthView::SignedIn {
+            DeviceAuthView::SignedIn {
                 login: Some("octocat".to_owned()),
             },
         ];

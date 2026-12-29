@@ -2516,6 +2516,7 @@ mod tests {
             number: 12,
             title: "Add a thing".to_owned(),
             base: "main".to_owned(),
+            head: String::new(),
         }
     }
 

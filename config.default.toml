@@ -42,13 +42,15 @@ context_mode = "minimal"
 # Sampling temperature; absent means the provider default.
 # temperature = 0.2
 
-# GitHub integration: the project's open pull requests join its branch
-# picker when diffslicer can read them. The sign-in runs through GitHub's
-# OAuth device flow — Settings → GitHub — and the token it issues is
-# kept in its own file under the config directory, never in this one;
-# no credential lives here. Without a sign-in, the picker shows
-# branches alone. The origin remote decides whether a repository is a
-# GitHub one at all — a non-GitHub origin never lists pull requests,
+# Forge integration (GitHub, GitLab, and Gitea): the project's open
+# pull / merge requests join its branch picker when diffslicer can
+# read them. GitHub and GitLab sign in through their OAuth device
+# flows — Settings → GitHub / Settings → GitLab — and Gitea through a
+# pasted personal access token per instance — Settings → Gitea. The
+# credentials are kept in their own files under the config directory,
+# never in this one. Without a sign-in, the picker shows branches
+# alone. The origin remote decides which forge a repository is —
+# an origin on no forge diffslicer serves never lists requests,
 # signed in or not.
 
 # Timeouts (seconds) of the language-server lifecycle, applied to every
