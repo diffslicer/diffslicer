@@ -23,7 +23,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use diffslicer_core::SplitChunk;
-use diffslicer_core::github::{
+use diffslicer_git_providers::github::{
     PullRequestDiscussion, PullRequestReview, ReviewThread, ThreadComment,
 };
 use gpui_kit::{
@@ -1435,7 +1435,7 @@ pub(super) fn resolve_comment_content(
 mod tests {
     use super::*;
     use crate::chunk_display;
-    use diffslicer_core::github::{ReviewCommentSide, ReviewState};
+    use diffslicer_git_providers::github::{ReviewCommentSide, ReviewState};
 
     /// A chunk carrying the hunk around line 10 — the shape the split
     /// produces: lines 3 through 17 render, line 10 changed to TEN.
@@ -1553,8 +1553,8 @@ mod tests {
     }
 
     /// A review comment riding a review, for the shell test.
-    fn review_comment(id: u64) -> diffslicer_core::github::ReviewThreadComment {
-        diffslicer_core::github::ReviewThreadComment {
+    fn review_comment(id: u64) -> diffslicer_git_providers::github::ReviewThreadComment {
+        diffslicer_git_providers::github::ReviewThreadComment {
             id,
             author: "replier".to_owned(),
             avatar_url: None,

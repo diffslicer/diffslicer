@@ -216,7 +216,7 @@ pub(super) struct SidebarReviewRow {
     pub avatar_url: Option<String>,
     /// The verdict the row wears: approved, requested changes, or a
     /// comment without one.
-    pub state: diffslicer_core::github::ReviewState,
+    pub state: diffslicer_git_providers::github::ReviewState,
     /// When the review was submitted — the API's `submitted_at`, ISO
     /// 8601; `None` while the review stands pending. The row's time
     /// reads it.
@@ -224,7 +224,7 @@ pub(super) struct SidebarReviewRow {
     /// The thread counters joined over the review: resolved and total,
     /// the tooltip reading "Resolved | Total comments from this
     /// review". Unthreaded comments ride the total alone.
-    pub counters: diffslicer_core::github::ReviewCounters,
+    pub counters: diffslicer_git_providers::github::ReviewCounters,
 }
 
 /// The Review screen's state: the groups own their flags — the
@@ -340,7 +340,7 @@ pub struct ReviewScreen {
     peek_hover: PeekHover,
     /// The forge the session's origin names — the author links spell
     /// their profiles after it. `None` for a local-only review.
-    pub provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    pub provider_kind: Option<diffslicer_git_providers::provider::ProviderKind>,
     /// The origin's host, for self-hosted forges whose profile URLs
     /// spell after their own host.
     pub provider_host: Option<String>,
@@ -372,7 +372,7 @@ impl ReviewScreen {
                 screen.on_watch_event(ev, cx);
             })
         });
-        let remote = diffslicer_git_providers::git_providers::resolve(&repo_root);
+        let remote = crate::git_providers::resolve(&repo_root);
         Self {
             weak,
             stack,
@@ -664,14 +664,12 @@ fn resolve_diff_style(pref: DiffModePref, files: &[DiffFile]) -> DiffMode {
 
 #[cfg(test)]
 mod tests {
-    use diffslicer_core::{
-        SplitChunk,
-        config::ContextMode,
-        github::{
-            CheckRun, PendingWorkflowRun, PullRequestDiscussion, PullRequestReview,
-            ReviewCommentSide, ReviewEvent, ReviewState, ReviewThread, ThreadComment,
-        },
+    use diffslicer_core::{SplitChunk, config::ContextMode};
+    use diffslicer_git_providers::github::{
+        CheckRun, PendingWorkflowRun, PullRequestDiscussion, PullRequestReview, ReviewCommentSide,
+        ReviewEvent, ReviewState, ReviewThread, ThreadComment,
     };
+
     use gpui_kit::component::diff::DiffSide;
 
     use crate::{
@@ -3373,17 +3371,19 @@ mod tests {
                 "neither is an unfetched one"
             );
             // Fetched: the update dispatches a refresh…
-            screen.note_discussion_landed(diffslicer_core::github::PullRequestDiscussion {
-                body: String::new(),
-                author: "octo".to_owned(),
-                author_avatar: None,
-                created_at: "2026-12-24T10:00:00Z".to_owned(),
-                head_repo: None,
-                head_ref: String::new(),
-                base_ref: "main".to_owned(),
-                fork: false,
-                comments: Vec::new(),
-            });
+            screen.note_discussion_landed(
+                diffslicer_git_providers::github::PullRequestDiscussion {
+                    body: String::new(),
+                    author: "octo".to_owned(),
+                    author_avatar: None,
+                    created_at: "2026-12-24T10:00:00Z".to_owned(),
+                    head_repo: None,
+                    head_ref: String::new(),
+                    base_ref: "main".to_owned(),
+                    fork: false,
+                    comments: Vec::new(),
+                },
+            );
             screen.note_pr_request_updated(cx);
             assert!(
                 screen.feedback.discussion_fetching(),
@@ -3730,11 +3730,11 @@ mod tests {
                 .read(cx)
                 .feedback
                 .reviews()
-                .and_then(diffslicer_core::github::review_verdict)
+                .and_then(diffslicer_git_providers::github::review_verdict)
         });
         assert_eq!(
             verdict,
-            Some(diffslicer_core::github::PullRequestVerdict::Approved),
+            Some(diffslicer_git_providers::github::PullRequestVerdict::Approved),
             "the cached reviews stand at the open — the header's badge reads them"
         );
         // The session's fetch lands with a fresher answer — and the
@@ -3751,11 +3751,11 @@ mod tests {
                 .read(cx)
                 .feedback
                 .reviews()
-                .and_then(diffslicer_core::github::review_verdict)
+                .and_then(diffslicer_git_providers::github::review_verdict)
         });
         assert_eq!(
             verdict,
-            Some(diffslicer_core::github::PullRequestVerdict::ChangesRequested),
+            Some(diffslicer_git_providers::github::PullRequestVerdict::ChangesRequested),
             "the session's answer outranks the cache"
         );
     }

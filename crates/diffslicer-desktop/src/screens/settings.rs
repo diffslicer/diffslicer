@@ -40,8 +40,8 @@ use gpui_kit::{
 use rig::completion::Effort as Reasoning;
 use secrecy::{ExposeSecret as _, SecretString};
 
-use diffslicer_core::provider::{ProviderInstance, ProviderKind};
-use diffslicer_git_providers::{git_providers, github_auth, gitlab_auth};
+use crate::{git_providers, github_auth, gitlab_auth};
+use diffslicer_git_providers::provider::{ProviderInstance, ProviderKind};
 
 use crate::{
     app::{DiffslicerApp, Toast},

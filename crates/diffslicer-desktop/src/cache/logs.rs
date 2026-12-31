@@ -17,7 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
-use diffslicer_core::github::WorkflowJobLog;
+use diffslicer_git_providers::github::WorkflowJobLog;
 use serde::{Deserialize, Serialize};
 
 use crate::cache;

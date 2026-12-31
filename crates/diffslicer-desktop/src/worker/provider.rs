@@ -10,17 +10,17 @@
 //! list alone rides the worker, its guard reading the session; the
 //! protocol (`Job`, `Outcome`) stays in the worker's root.
 
-use diffslicer_core::{
-    git,
+use diffslicer_core::git;
+use diffslicer_git_providers::{
     gitea::GiteaClient,
     github::{self, CheckRun},
     gitlab::{self, GitlabClient},
-    provider::{Provider, ProviderKind, ProviderUser, RepoRef},
+    provider::{GitProvider, GitProviderClient, ProviderKind, ProviderUser, RepoRef},
 };
 use futures::channel::oneshot;
 use secrecy::{ExposeSecret as _, SecretString};
 
-use diffslicer_git_providers::{
+use crate::{
     git_providers, gitea_auth,
     github_auth::{self, GithubAuth},
     gitlab_auth,
@@ -38,195 +38,6 @@ fn log_failure<T>(label: &str, result: Result<T, String>) -> Result<T, String> {
         tracing::error!("{label} failed: {err}");
     }
     result
-}
-
-/// The forge client every provider job rides: the origin's forge,
-/// built from its stored sign-in. The forwarding methods below are
-/// the [`Provider`] trait, dispatched on the variant — the helpers
-/// call one shape and never name a provider.
-#[allow(clippy::large_enum_variant)]
-// Short-lived per job; boxing the GitHub client for 296 bytes
-// would only churn every construction site.
-enum ProviderClient {
-    Github(github::GithubClient),
-    Gitlab(GitlabClient),
-    Gitea(GiteaClient),
-}
-
-macro_rules! forward {
-    ($name:ident($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty) => {
-        async fn $name(&self, $($arg: $ty),*) -> $ret {
-            match self {
-                Self::Github(client) => <github::GithubClient as Provider>::$name(client, $($arg),*).await,
-                Self::Gitlab(client) => <GitlabClient as Provider>::$name(client, $($arg),*).await,
-                Self::Gitea(client) => <GiteaClient as Provider>::$name(client, $($arg),*).await,
-            }
-        }
-    };
-}
-
-impl ProviderClient {
-    forward!(
-        list_open_pull_requests(
-            repo: &RepoRef,
-        )
-            -> diffslicer_core::DiffslicerResult<Vec<github::PullRequest>>
-    );
-    forward!(
-        fetch_review_decisions(
-            repo: &RepoRef,
-        ) -> diffslicer_core::DiffslicerResult<
-            Vec<(u64, github::ReviewDecision)>,
-        >
-    );
-    forward!(
-        pull_request_head_sha(
-            repo: &RepoRef,
-            number: u64,
-        ) -> diffslicer_core::DiffslicerResult<String>
-    );
-    forward!(
-        fetch_pull_request_discussion(
-            repo: &RepoRef,
-            number: u64,
-        ) -> diffslicer_core::DiffslicerResult<
-            github::PullRequestDiscussion,
-        >
-    );
-    forward!(
-        fetch_pull_request_reviews(
-            repo: &RepoRef,
-            number: u64,
-        ) -> diffslicer_core::DiffslicerResult<
-            Vec<github::PullRequestReview>,
-        >
-    );
-    forward!(
-        fetch_review_threads(
-            repo: &RepoRef,
-            number: u64,
-        )
-            -> diffslicer_core::DiffslicerResult<Vec<github::ReviewThread>>
-    );
-    forward!(
-        fetch_check_runs(
-            repo: &RepoRef,
-            head_sha: &str,
-        ) -> diffslicer_core::DiffslicerResult<Vec<github::CheckRun>>
-    );
-    forward!(
-        fetch_pending_approvals(
-            repo: &RepoRef,
-            head_sha: &str,
-        ) -> diffslicer_core::DiffslicerResult<
-            Vec<github::PendingWorkflowRun>,
-        >
-    );
-    forward!(
-        fetch_check_logs(
-            repo: &RepoRef,
-            check: &github::CheckRun,
-        ) -> diffslicer_core::DiffslicerResult<github::WorkflowJobLog>
-    );
-    forward!(
-        approve_workflow_run(repo: &RepoRef, run_id: u64) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        rerun_checks(
-            repo: &RepoRef,
-            checks: &[github::CheckRun],
-            failed_only: bool,
-        ) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        submit_review(
-            repo: &RepoRef,
-            number: u64,
-            commit_id: &str,
-            event: github::ReviewEvent,
-            body: Option<&str>,
-            comments: &[github::ReviewComment],
-        ) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        create_review_comment(
-            repo: &RepoRef,
-            number: u64,
-            commit_id: &str,
-            comment: &github::ReviewComment,
-        ) -> diffslicer_core::DiffslicerResult<u64>
-    );
-    forward!(
-        reply_to_review_comment(
-            repo: &RepoRef,
-            number: u64,
-            comment_id: u64,
-            body: &str,
-        ) -> diffslicer_core::DiffslicerResult<u64>
-    );
-    forward!(
-        delete_review_comment(
-            repo: &RepoRef,
-            number: u64,
-            comment_id: u64,
-        ) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        update_review_comment(
-            repo: &RepoRef,
-            number: u64,
-            comment_id: u64,
-            body: &str,
-        ) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        post_pull_request_comment(
-            repo: &RepoRef,
-            number: u64,
-            body: &str,
-        ) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        delete_conversation_comment(
-            repo: &RepoRef,
-            number: u64,
-            comment_id: u64,
-        ) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        update_conversation_comment(
-            repo: &RepoRef,
-            number: u64,
-            comment_id: u64,
-            body: &str,
-        ) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        fetch_merge_method(
-            repo: &RepoRef,
-            number: u64,
-        )
-            -> diffslicer_core::DiffslicerResult<Option<github::MergeMethod>>
-    );
-    forward!(
-        merge_pull_request(
-            repo: &RepoRef,
-            number: u64,
-            method: Option<github::MergeMethod>,
-        ) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        close_pull_request(repo: &RepoRef, number: u64) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(
-        set_review_thread_resolved(
-            repo: &RepoRef,
-            number: u64,
-            thread_id: &str,
-            resolved: bool,
-        ) -> diffslicer_core::DiffslicerResult<()>
-    );
-    forward!(current_user() -> diffslicer_core::DiffslicerResult<ProviderUser>);
 }
 
 /// The auth stores every provider job reads: the GitHub token file
@@ -1133,7 +944,7 @@ async fn update_review_comment(
 async fn provider_context(
     repo: &std::path::Path,
     auth: AuthPaths,
-) -> Result<(ProviderClient, RepoRef), String> {
+) -> Result<(GitProviderClient, RepoRef), String> {
     if git::remote_url(repo, git::GITHUB_REMOTE).is_none() {
         return Err(format!(
             "`{}` has no `{}` remote — only a forge repository can publish to its forge",
@@ -1149,13 +960,12 @@ async fn provider_context(
             repo.display()
         ));
     };
-    match remote.kind {
+    let token = match remote.kind {
         ProviderKind::Github => {
             if github_auth::is_default_host(&remote.host) {
-                let auth = current_github_auth(auth.github.as_deref()).await?;
-                github::GithubClient::try_new(auth.access_token)
-                    .map(|client| (ProviderClient::Github(client), remote))
-                    .map_err(|err| err.to_string())
+                current_github_auth(auth.github.as_deref())
+                    .await?
+                    .access_token
             } else {
                 // A GitHub Enterprise instance signs in with a pasted
                 // token: no refresh grant, the stored token rides as-is.
@@ -1165,17 +975,14 @@ async fn provider_context(
                         remote.host
                     ));
                 };
-                github::GithubClient::with_api_base(auth.access_token, &remote.api_base())
-                    .map(|client| (ProviderClient::Github(client), remote))
-                    .map_err(|err| err.to_string())
+                auth.access_token
             }
         }
         ProviderKind::Gitlab => {
             if gitlab_auth::is_default_host(&remote.host) {
-                let auth = current_gitlab_auth(auth.gitlab.as_deref()).await?;
-                GitlabClient::try_new(auth.access_token)
-                    .map(|client| (ProviderClient::Gitlab(client), remote))
-                    .map_err(|err| err.to_string())
+                current_gitlab_auth(auth.gitlab.as_deref())
+                    .await?
+                    .access_token
             } else {
                 // A self-hosted instance signs in with a pasted
                 // token: no refresh grant, the stored token rides as-is.
@@ -1185,9 +992,7 @@ async fn provider_context(
                         remote.host
                     ));
                 };
-                GitlabClient::with_base_url(auth.access_token, &remote.api_base())
-                    .map(|client| (ProviderClient::Gitlab(client), remote))
-                    .map_err(|err| err.to_string())
+                auth.access_token
             }
         }
         ProviderKind::Gitea => {
@@ -1197,11 +1002,12 @@ async fn provider_context(
                     remote.host
                 ));
             };
-            GiteaClient::with_base_url(auth.access_token, &auth.base_url)
-                .map(|client| (ProviderClient::Gitea(client), remote))
-                .map_err(|err| err.to_string())
+            auth.access_token
         }
-    }
+    };
+    GitProviderClient::for_repo(&remote, token)
+        .map(|client| (client, remote))
+        .map_err(|err| err.to_string())
 }
 
 /// The stored GitHub sign-in at `auth_file` with its token
@@ -1302,7 +1108,7 @@ async fn current_gitlab_auth(
 async fn fetch_current_user(auth: AuthPaths) -> Result<ProviderUser, String> {
     if let Some(stored) = github_auth::load_at(auth.github.as_deref()) {
         let current = current_github_auth(auth.github.as_deref()).await?;
-        let user = ProviderClient::Github(
+        let user = GitProviderClient::Github(
             github::GithubClient::try_new(current.access_token.clone())
                 .map_err(|err| err.to_string())?,
         )
@@ -1319,7 +1125,7 @@ async fn fetch_current_user(auth: AuthPaths) -> Result<ProviderUser, String> {
     }
     if gitlab_auth::load_at(auth.gitlab.as_deref()).is_some() {
         let current = current_gitlab_auth(auth.gitlab.as_deref()).await?;
-        let user = ProviderClient::Gitlab(
+        let user = GitProviderClient::Gitlab(
             GitlabClient::try_new(current.access_token.clone()).map_err(|err| err.to_string())?,
         )
         .current_user()
@@ -1348,15 +1154,15 @@ async fn fetch_current_user(auth: AuthPaths) -> Result<ProviderUser, String> {
                     github::GithubClient::with_api_base(auth.access_token, &instance.api_base())
                         .ok()
                 })
-                .map(ProviderClient::Github),
+                .map(GitProviderClient::Github),
             ProviderKind::Gitlab => gitlab_auth::load_for_host(&instance.host)
                 .and_then(|auth| {
                     GitlabClient::with_base_url(auth.access_token, &instance.api_base()).ok()
                 })
-                .map(ProviderClient::Gitlab),
+                .map(GitProviderClient::Gitlab),
             ProviderKind::Gitea => gitea_auth::load_for_host(&instance.host)
                 .and_then(|auth| GiteaClient::with_base_url(auth.access_token, &auth.base_url).ok())
-                .map(ProviderClient::Gitea),
+                .map(GitProviderClient::Gitea),
         };
         if let Some(client) = user
             && let Ok(user) = client.current_user().await

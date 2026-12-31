@@ -17,6 +17,10 @@ mod comments;
 mod config;
 mod dispatch;
 mod entity;
+mod git_providers;
+mod gitea_auth;
+mod github_auth;
+mod gitlab_auth;
 mod highlight;
 mod hover_card;
 mod http_client;
@@ -120,7 +124,7 @@ fn main() {
     // bodies, so a restart's first reads ride conditional asks instead
     // of fetching every URL whole. Best-effort throughout — the file
     // is a cache, never a requirement.
-    diffslicer_core::github::set_answer_cache_file(
+    diffslicer_git_providers::github::set_answer_cache_file(
         recent::store_dir().map(|dir| dir.join("etag_answers.json")),
     );
 

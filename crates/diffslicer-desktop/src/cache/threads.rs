@@ -17,7 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
-use diffslicer_core::github::ReviewThread;
+use diffslicer_git_providers::github::ReviewThread;
 use serde::{Deserialize, Serialize};
 
 use crate::cache;
@@ -82,7 +82,7 @@ mod tests {
         vec![ReviewThread {
             node_id: "THREAD_1".to_owned(),
             resolved: false,
-            comments: vec![diffslicer_core::github::ThreadComment {
+            comments: vec![diffslicer_git_providers::github::ThreadComment {
                 database_id: 101,
                 node_id: "COMMENT_101".to_owned(),
                 author: "octo".to_owned(),
@@ -91,7 +91,7 @@ mod tests {
                 created_at: "2026-12-24T10:00:00Z".to_owned(),
                 path: "src/main.rs".to_owned(),
                 line: Some(42),
-                side: diffslicer_core::github::ReviewCommentSide::Modified,
+                side: diffslicer_git_providers::github::ReviewCommentSide::Modified,
                 reply_to: None,
             }],
         }]

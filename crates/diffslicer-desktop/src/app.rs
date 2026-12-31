@@ -34,7 +34,8 @@ use gpui_kit::{
 
 use futures::StreamExt as _;
 
-use diffslicer_core::{config::DiffslicerConfig, github::PullRequestUpdate};
+use diffslicer_core::config::DiffslicerConfig;
+use diffslicer_git_providers::github::PullRequestUpdate;
 
 use crate::{
     activity::{self, Activity},
@@ -2754,7 +2755,7 @@ mod tests {
         let (app, review, _repo, cx) = status_bar_review_stage(cx, pr_target_12());
         cx.update(|_window, cx| {
             review.update(cx, |review, cx| {
-                review.submit_review(diffslicer_core::github::ReviewEvent::Approve, cx);
+                review.submit_review(diffslicer_git_providers::github::ReviewEvent::Approve, cx);
             });
         });
         assert!(
@@ -2830,17 +2831,19 @@ mod tests {
         // watcher's update of the request it reviews refreshes it.
         cx.update(|_window, cx| {
             review.update(cx, |review, _| {
-                review.note_discussion_landed(diffslicer_core::github::PullRequestDiscussion {
-                    body: "Fixes the thing.".to_owned(),
-                    author: "octo".to_owned(),
-                    author_avatar: None,
-                    created_at: "2026-12-01T10:00:00Z".to_owned(),
-                    head_repo: None,
-                    head_ref: "feature".to_owned(),
-                    base_ref: "main".to_owned(),
-                    fork: false,
-                    comments: Vec::new(),
-                });
+                review.note_discussion_landed(
+                    diffslicer_git_providers::github::PullRequestDiscussion {
+                        body: "Fixes the thing.".to_owned(),
+                        author: "octo".to_owned(),
+                        author_avatar: None,
+                        created_at: "2026-12-01T10:00:00Z".to_owned(),
+                        head_repo: None,
+                        head_ref: "feature".to_owned(),
+                        base_ref: "main".to_owned(),
+                        fork: false,
+                        comments: Vec::new(),
+                    },
+                );
             });
             let stack = app.read(cx).stack.clone();
             stack.update(cx, |stack, cx| {

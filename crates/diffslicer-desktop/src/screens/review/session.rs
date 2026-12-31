@@ -6,7 +6,9 @@
 
 use std::rc::Rc;
 
-use diffslicer_core::{config::ContextMode, github::PullRequestUpdate, observer::SplitEvent};
+use diffslicer_core::{config::ContextMode, observer::SplitEvent};
+use diffslicer_git_providers::github::PullRequestUpdate;
+
 use futures::StreamExt as _;
 use gpui_kit::{Context, WeakEntity};
 

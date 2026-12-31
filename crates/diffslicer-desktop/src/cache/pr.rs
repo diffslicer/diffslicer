@@ -18,7 +18,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use diffslicer_core::github::PullRequest;
+use diffslicer_git_providers::github::PullRequest;
 use serde::{Deserialize, Serialize};
 
 use crate::cache;

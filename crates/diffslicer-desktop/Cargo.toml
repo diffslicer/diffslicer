@@ -95,9 +95,6 @@ tracing-subscriber.workspace = true
 # The headless test context behind #[gpui_kit::test]: gated behind the
 # test-support feature, enabled for test builds like the component's.
 gpui = { version = "0.3.0", features = ["test-support"] }
-# The provider stores stand no config directory in tests, so no
-# test reads the machine's own sign-ins (see the crate's feature).
-diffslicer-git-providers = { path = "../diffslicer-git-providers", features = ["test-support"] }
 
 # xz decoding is unix-only: the `tar.xz` registry assets are unix
 # releases (windows ships zips), and liblzma is not a windows dependency.

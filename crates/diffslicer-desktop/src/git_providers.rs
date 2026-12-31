@@ -29,16 +29,18 @@ use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 
-use diffslicer_core::{
-    DiffslicerResult,
-    provider::{ProviderInstance, ProviderKind, RepoRef, parse_remote_with_instances},
+use diffslicer_core::DiffslicerResult;
+use diffslicer_git_providers::provider::{
+    ProviderInstance, ProviderKind, RepoRef, parse_remote_with_instances,
 };
-#[cfg(all(not(test), not(feature = "test-support")))]
-use diffslicer_core::{
-    gitea::GiteaClient, github::GithubClient, gitlab::GitlabClient, provider::Provider as _,
+
+#[cfg(not(test))]
+use diffslicer_git_providers::{
+    gitea::GiteaClient, github::GithubClient, gitlab::GitlabClient, provider::GitProvider as _,
 };
+
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 use secrecy::ExposeSecret as _;
 use secrecy::SecretString;
 
@@ -86,13 +88,13 @@ impl RepoProviderSelection {
 /// `None` where the platform offers none. The test build stands
 /// none, so a test never reads or writes the machine's own stores.
 #[must_use]
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 fn config_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("diffslicer"))
 }
 
 #[must_use]
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 const fn config_dir() -> Option<PathBuf> {
     None
 }
@@ -405,7 +407,7 @@ fn run_token_sign_in(
 /// is the sign-in's face. A token that cannot name its account is
 /// no sign-in at all — the paste failed, the instance is wrong, or
 /// the token lacks the read scope.
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 async fn validate_sign_in(
     instance: &ProviderInstance,
     token: &SecretString,
@@ -444,7 +446,6 @@ async fn validate_sign_in(
 /// reading and publishing pull requests, reviews, comments, and
 /// checks. The device flows ask for exactly these (`repo`, `api`);
 /// a pasted token must carry them too.
-#[cfg(any(test, not(feature = "test-support")))]
 const fn required_scopes(kind: ProviderKind) -> &'static [&'static str] {
     match kind {
         ProviderKind::Github => &["repo"],
@@ -460,7 +461,6 @@ const fn required_scopes(kind: ProviderKind) -> &'static [&'static str] {
 /// Whether `granted` covers `required`: an exact match, `all`, or
 /// a Gitea family wildcard (`write:*` over every `write:*`, and a
 /// `write:` scope over the matching `read:` one).
-#[cfg(any(test, not(feature = "test-support")))]
 fn scope_covers(granted: &str, required: &str) -> bool {
     if granted == "all" || granted == required {
         return true;
@@ -481,7 +481,6 @@ fn scope_covers(granted: &str, required: &str) -> bool {
 /// instance could not report the token's scopes — stands no
 /// missing ones: an unknowable scope set must not block a sign-in
 /// that might be fine (fine-grained GitHub tokens report none).
-#[cfg(any(test, not(feature = "test-support")))]
 fn missing_scopes(kind: ProviderKind, granted: Option<&[String]>) -> Vec<&'static str> {
     let Some(granted) = granted else {
         return Vec::new();
@@ -493,7 +492,7 @@ fn missing_scopes(kind: ProviderKind, granted: Option<&[String]>) -> Vec<&'stati
         .collect()
 }
 
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 /// Refuse a token that cannot do the whole job: read its scopes
 /// from the instance and name every required one it lacks.
 async fn require_scopes(
@@ -518,7 +517,7 @@ async fn require_scopes(
     )))
 }
 
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 /// The token's scopes as the instance reports them, `None` when
 /// the instance cannot say (an older endpoint, a fine-grained
 /// token, an unreadable answer) — the gate stands down then.
@@ -534,7 +533,7 @@ async fn fetch_scopes(
     }
 }
 
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 /// GitHub's `X-OAuth-Scopes` header on any authenticated read:
 /// the scopes the token was granted, comma-separated.
 async fn github_scopes(api_base: &str, token: &SecretString) -> Option<Vec<String>> {
@@ -560,7 +559,7 @@ async fn github_scopes(api_base: &str, token: &SecretString) -> Option<Vec<Strin
         .into()
 }
 
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 /// GitLab's `personal_access_tokens/self`: the current token's
 /// own scopes. Absent on older instances and OAuth tokens — both
 /// stand unknown.
@@ -587,7 +586,7 @@ async fn gitlab_scopes(api_base: &str, token: &SecretString) -> Option<Vec<Strin
     )
 }
 
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 /// Gitea's token list for the account, matched by the token's
 /// last eight characters — the list's own key for "this token".
 async fn gitea_scopes(api_base: &str, token: &SecretString, login: &str) -> Option<Vec<String>> {
@@ -624,7 +623,7 @@ async fn gitea_scopes(api_base: &str, token: &SecretString, login: &str) -> Opti
     )
 }
 
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 /// A small client for the scope probes — the sign-in thread's own
 /// runtime, diffslicer's user agent.
 fn scope_http_client() -> Option<reqwest::Client> {
@@ -636,7 +635,7 @@ fn scope_http_client() -> Option<reqwest::Client> {
 
 /// The test build refuses the wire: no test spends a forge's rate
 /// limits, and no test signs in with the developer's token.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[allow(clippy::unused_async)] // the refusal stands in for the real call's await
 async fn validate_sign_in(
     _instance: &ProviderInstance,

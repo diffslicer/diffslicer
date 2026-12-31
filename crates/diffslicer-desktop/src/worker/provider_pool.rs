@@ -214,7 +214,7 @@ mod tests {
             Job::SubmitPullRequestReview {
                 repo: repo.to_path_buf(),
                 number: 1,
-                event: diffslicer_core::github::ReviewEvent::Approve,
+                event: diffslicer_git_providers::github::ReviewEvent::Approve,
                 body: None,
                 comments: vec![],
                 reply: oneshot::channel().0,
@@ -255,8 +255,8 @@ mod tests {
 
     /// A check run for the log fetch's job shape — every field at its
     /// simplest standing.
-    fn test_check() -> diffslicer_core::github::CheckRun {
-        diffslicer_core::github::CheckRun {
+    fn test_check() -> diffslicer_git_providers::github::CheckRun {
+        diffslicer_git_providers::github::CheckRun {
             id: 1,
             name: "test".to_owned(),
             status: "completed".to_owned(),

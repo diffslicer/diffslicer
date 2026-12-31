@@ -19,7 +19,7 @@
 
 use std::path::PathBuf;
 
-use diffslicer_core::github::{PullRequest, PullRequestUpdate, diff_pull_requests};
+use diffslicer_git_providers::github::{PullRequest, PullRequestUpdate, diff_pull_requests};
 use gpui_kit::{App, Context, EventEmitter, WeakEntity};
 
 use crate::{
@@ -247,7 +247,7 @@ impl Watcher {
 mod tests {
     use std::{cell::RefCell, rc::Rc};
 
-    use diffslicer_core::github::PullRequest;
+    use diffslicer_git_providers::github::PullRequest;
     use gpui_kit::{AppContext as _, Entity, Subscription};
 
     use crate::worker::{self, Outcome};

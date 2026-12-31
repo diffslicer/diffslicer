@@ -1,16 +1,22 @@
 #![allow(clippy::too_long_first_doc_paragraph)]
-//! Git-provider instances, per-repository provider selection, and
-//! the per-provider sign-in stores.
+//! The git-provider API: one trait, three forge clients.
 //!
-//! [`git_providers`] owns the instance registry (`providers.json`),
-//! the per-repository selections (`repo-providers.json`), remote
-//! resolution, and the token sign-in that validates a pasted PAT
-//! against an instance. The three `*_auth` modules own each forge's
-//! on-disk credential store and its device-flow driver (GitHub and
-//! GitLab) or token store (Gitea). The desktop app reads them
-//! through this crate; nothing here touches the UI.
+//! [`provider::GitProvider`] is the whole contract — the open-request
+//! list, the overview, the reviews and threads, the checks and their
+//! logs, and the writes (reviews, comments, resolves, merges). The
+//! adapters in [`github`], [`gitlab`], and [`gitea`] normalize each
+//! forge's spellings into the provider-neutral shapes in
+//! [`provider`] at their boundary, so callers never name a provider's
+//! API. [`provider::GitProviderClient`] picks the adapter for a
+//! repository and builds it from a token.
+//!
+//! This crate is API only: no config, no files, no sign-in stores.
+//! Credentials come in as [`secrecy::SecretString`]s; who stores them,
+//! and which instance a repository uses, is the caller's business.
 
-pub mod git_providers;
-pub mod gitea_auth;
-pub mod github_auth;
-pub mod gitlab_auth;
+pub mod gitea;
+pub mod github;
+pub mod gitlab;
+pub mod provider;
+
+pub use provider::{GitProvider, GitProviderClient, ProviderInstance, ProviderKind, RepoRef};

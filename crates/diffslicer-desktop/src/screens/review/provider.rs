@@ -16,7 +16,7 @@
 
 use std::rc::Rc;
 
-use diffslicer_core::github::{ReviewComment, ReviewCommentSide, ReviewEvent};
+use diffslicer_git_providers::github::{ReviewComment, ReviewCommentSide, ReviewEvent};
 use gpui_kit::{Context, WeakEntity};
 
 use crate::{activity::Activity, app::Toast, comments::DiffComment, dispatch, worker};

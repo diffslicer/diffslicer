@@ -18,7 +18,7 @@
 
 use std::path::{Path, PathBuf};
 
-use diffslicer_core::github::CheckRun;
+use diffslicer_git_providers::github::CheckRun;
 use serde::{Deserialize, Serialize};
 
 use crate::cache;

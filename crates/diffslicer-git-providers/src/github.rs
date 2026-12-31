@@ -56,7 +56,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use octocrab::Octocrab;
 use secrecy::{ExposeSecret as _, SecretString};
 
-use crate::{DiffslicerError, error::DiffslicerResult, provider::RepoRef};
+use crate::provider::RepoRef;
+use diffslicer_core::{DiffslicerError, DiffslicerResult};
 
 // The provider-neutral model (the pull request, reviews, threads,
 // checks, ...) lives in `crate::provider` now; re-exported here so
@@ -1837,12 +1838,12 @@ impl GithubClient {
 // The provider interface
 // ----------------------------------------------------------------------
 
-/// The GitHub client as the [`Provider`](crate::provider::Provider):
+/// The GitHub client as the [`GitProvider`](crate::provider::GitProvider):
 /// every method delegates to the inherent implementation above, the
 /// `RepoRef` converting back to the `GithubRepo` the API calls ride.
 /// GitHub's spellings already match the common model, so nothing is
 /// normalized here — the adapter's work is the shape conversion alone.
-impl crate::provider::Provider for GithubClient {
+impl crate::provider::GitProvider for GithubClient {
     fn kind(&self) -> crate::provider::ProviderKind {
         crate::provider::ProviderKind::Github
     }

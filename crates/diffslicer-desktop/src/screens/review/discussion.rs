@@ -102,7 +102,7 @@ impl ReviewScreen {
     /// round trip.
     pub(crate) fn note_discussion_landed(
         &mut self,
-        discussion: diffslicer_core::github::PullRequestDiscussion,
+        discussion: diffslicer_git_providers::github::PullRequestDiscussion,
     ) {
         self.feedback.note_discussion_landed(discussion);
     }

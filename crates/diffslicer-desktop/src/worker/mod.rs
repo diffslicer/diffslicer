@@ -52,12 +52,13 @@ use diffslicer_core::{
     HoverDocs, SplitChunk, Splitter,
     config::{ContextMode, DiffslicerConfig},
     git,
-    github::{
-        CheckRun, GithubUser, PendingWorkflowRun, PullRequest, PullRequestDiscussion,
-        PullRequestReview, ReviewComment, ReviewEvent, ReviewThread, WorkflowJobLog,
-    },
     observer::{SplitEvent, SplitObserver},
 };
+use diffslicer_git_providers::github::{
+    CheckRun, GithubUser, PendingWorkflowRun, PullRequest, PullRequestDiscussion,
+    PullRequestReview, ReviewComment, ReviewEvent, ReviewThread, WorkflowJobLog,
+};
+
 use futures::channel::mpsc as fmpsc;
 use futures::channel::oneshot;
 use serde::{Deserialize, Serialize};
@@ -1781,9 +1782,9 @@ fn fetch_pull_head(
     number: u64,
     head_branch: &str,
 ) -> diffslicer_core::DiffslicerResult<String> {
-    let kind = diffslicer_git_providers::git_providers::resolve(repo).map(|remote| remote.kind);
+    let kind = crate::git_providers::resolve(repo).map(|remote| remote.kind);
     match kind {
-        Some(diffslicer_core::provider::ProviderKind::Github) | None => {
+        Some(diffslicer_git_providers::provider::ProviderKind::Github) | None => {
             git::fetch_pull_ref(repo, git::GITHUB_REMOTE, number)
         }
         Some(_) if head_branch.trim().is_empty() => Err(diffslicer_core::DiffslicerError::Git(

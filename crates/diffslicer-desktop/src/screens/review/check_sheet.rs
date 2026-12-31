@@ -29,7 +29,7 @@
 
 use std::{collections::HashSet, path::PathBuf};
 
-use diffslicer_core::github::{CheckRun, WorkflowJobLog, WorkflowJobStep};
+use diffslicer_git_providers::github::{CheckRun, WorkflowJobLog, WorkflowJobStep};
 use gpui_kit::{
     ClipboardItem, Context, Entity, FontWeight, InteractiveElement as _, IntoElement, Render,
     StatefulInteractiveElement as _, WeakEntity, Window,
@@ -1979,8 +1979,8 @@ mod tests {
         conclusion: Option<&str>,
         app_slug: Option<&str>,
         check_suite_id: Option<u64>,
-    ) -> diffslicer_core::github::CheckRun {
-        diffslicer_core::github::CheckRun {
+    ) -> diffslicer_git_providers::github::CheckRun {
+        diffslicer_git_providers::github::CheckRun {
             id,
             name: name.to_owned(),
             status: status.to_owned(),

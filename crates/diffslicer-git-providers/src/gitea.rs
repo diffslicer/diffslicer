@@ -1,4 +1,4 @@
-//! The Gitea adapter: the [`Provider`] trait over Gitea's REST API
+//! The Gitea adapter: the [`GitProvider`] trait over Gitea's REST API
 //! v1, on `gitea.com` or a self-hosted instance.
 //!
 //! The client rides the workspace's reqwest transport directly, the
@@ -22,16 +22,13 @@
 use reqwest::Method;
 use secrecy::{ExposeSecret as _, SecretString};
 
-use crate::{
-    DiffslicerError,
-    error::DiffslicerResult,
-    provider::{
-        CheckRun, MergeMethod, PendingWorkflowRun, Provider, ProviderKind, ProviderUser,
-        PullRequest, PullRequestComment, PullRequestDiscussion, PullRequestReview, RepoRef,
-        ReviewComment, ReviewCommentSide, ReviewDecision, ReviewEvent, ReviewState, ReviewThread,
-        ReviewThreadComment, ThreadComment, WorkflowJobLog, provider_error,
-    },
+use crate::provider::{
+    CheckRun, GitProvider, MergeMethod, PendingWorkflowRun, ProviderKind, ProviderUser,
+    PullRequest, PullRequestComment, PullRequestDiscussion, PullRequestReview, RepoRef,
+    ReviewComment, ReviewCommentSide, ReviewDecision, ReviewEvent, ReviewState, ReviewThread,
+    ReviewThreadComment, ThreadComment, WorkflowJobLog, provider_error,
 };
+use diffslicer_core::{DiffslicerError, DiffslicerResult};
 
 /// The default API base: `gitea.com`'s REST API v1.
 pub const GITEA_COM_API_BASE: &str = "https://gitea.com/api/v1";
@@ -319,7 +316,7 @@ impl GiteaClient {
 }
 
 #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
-impl Provider for GiteaClient {
+impl GitProvider for GiteaClient {
     fn kind(&self) -> ProviderKind {
         ProviderKind::Gitea
     }

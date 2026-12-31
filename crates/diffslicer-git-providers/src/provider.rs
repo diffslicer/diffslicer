@@ -3,7 +3,7 @@
 //!
 //! The desktop never names a provider's API. It resolves a repository's
 //! `origin` remote into a [`RepoRef`], builds the matching client, and
-//! calls the [`Provider`] trait: the open-request list, the overview,
+//! calls the [`GitProvider`] trait: the open-request list, the overview,
 //! the reviews and threads, the checks and their logs, and the writes
 //! (reviews, comments, resolves, merges). Every adapter normalizes its
 //! provider's spellings into this module's shapes at its boundary —
@@ -30,7 +30,8 @@
 //! desktop's `git_providers` module owns that policy; this module owns
 //! the shapes it classifies against.
 
-use crate::{DiffslicerError, error::DiffslicerResult};
+use diffslicer_core::{DiffslicerError, DiffslicerResult};
+use secrecy::SecretString;
 
 /// Which forge a [`RepoRef`] names.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -1105,7 +1106,7 @@ pub fn diff_pull_requests(
 /// capability a provider lacks degrades (an empty list, `None`)
 /// rather than erroring — only a genuinely failed call errors.
 #[allow(async_fn_in_trait)]
-pub trait Provider {
+pub trait GitProvider {
     /// The provider this client speaks for.
     fn kind(&self) -> ProviderKind;
 
@@ -1302,6 +1303,202 @@ pub trait Provider {
     /// The signed-in account: the login every surface greets by and
     /// the avatar image the API reports.
     async fn current_user(&self) -> DiffslicerResult<ProviderUser>;
+}
+
+/// The forge client for one repository: the adapter picked for its
+/// kind, built from the token the caller holds. Callers build one
+/// when they enter a repository — the kind and host come from the
+/// resolved [`RepoRef`], the credential from wherever the caller
+/// keeps it — and then ride only [`GitProvider`].
+#[allow(clippy::large_enum_variant)]
+pub enum GitProviderClient {
+    Github(crate::github::GithubClient),
+    Gitlab(crate::gitlab::GitlabClient),
+    Gitea(crate::gitea::GiteaClient),
+}
+
+impl GitProviderClient {
+    /// Build the client for `repo` from `token`: the kind's adapter
+    /// against the remote's own API base.
+    pub fn for_repo(repo: &RepoRef, token: SecretString) -> DiffslicerResult<Self> {
+        Ok(match repo.kind {
+            ProviderKind::Github => Self::Github(crate::github::GithubClient::with_api_base(
+                token,
+                &repo.api_base(),
+            )?),
+            ProviderKind::Gitlab => Self::Gitlab(crate::gitlab::GitlabClient::with_base_url(
+                token,
+                &repo.api_base(),
+            )?),
+            ProviderKind::Gitea => Self::Gitea(crate::gitea::GiteaClient::with_base_url(
+                token,
+                &repo.api_base(),
+            )?),
+        })
+    }
+
+    /// Build the client for `instance` from `token` — the same pick,
+    /// keyed on the instance instead of a resolved remote.
+    pub fn for_instance(
+        instance: &ProviderInstance,
+        token: SecretString,
+    ) -> DiffslicerResult<Self> {
+        Ok(match instance.kind {
+            ProviderKind::Github => Self::Github(crate::github::GithubClient::with_api_base(
+                token,
+                &instance.api_base(),
+            )?),
+            ProviderKind::Gitlab => Self::Gitlab(crate::gitlab::GitlabClient::with_base_url(
+                token,
+                &instance.api_base(),
+            )?),
+            ProviderKind::Gitea => Self::Gitea(crate::gitea::GiteaClient::with_base_url(
+                token,
+                &instance.api_base(),
+            )?),
+        })
+    }
+}
+
+macro_rules! forward {
+    ($name:ident($($arg:ident : $ty:ty),* $(,)?) -> $ret:ty) => {
+        async fn $name(&self, $($arg: $ty),*) -> $ret {
+            match self {
+                Self::Github(client) => {
+                    <crate::github::GithubClient as GitProvider>::$name(client, $($arg),*).await
+                }
+                Self::Gitlab(client) => {
+                    <crate::gitlab::GitlabClient as GitProvider>::$name(client, $($arg),*).await
+                }
+                Self::Gitea(client) => {
+                    <crate::gitea::GiteaClient as GitProvider>::$name(client, $($arg),*).await
+                }
+            }
+        }
+    };
+}
+
+impl GitProvider for GitProviderClient {
+    fn kind(&self) -> ProviderKind {
+        match self {
+            Self::Github(_) => ProviderKind::Github,
+            Self::Gitlab(_) => ProviderKind::Gitlab,
+            Self::Gitea(_) => ProviderKind::Gitea,
+        }
+    }
+    forward!(list_open_pull_requests(repo: &RepoRef) -> DiffslicerResult<Vec<PullRequest>>);
+    forward!(
+        fetch_review_decisions(repo: &RepoRef) -> DiffslicerResult<Vec<(u64, ReviewDecision)>>
+    );
+    forward!(pull_request_head_sha(repo: &RepoRef, number: u64) -> DiffslicerResult<String>);
+    forward!(
+        fetch_pull_request_discussion(
+            repo: &RepoRef,
+            number: u64,
+        ) -> DiffslicerResult<PullRequestDiscussion>
+    );
+    forward!(
+        fetch_pull_request_reviews(
+            repo: &RepoRef,
+            number: u64,
+        ) -> DiffslicerResult<Vec<PullRequestReview>>
+    );
+    forward!(
+        fetch_review_threads(repo: &RepoRef, number: u64) -> DiffslicerResult<Vec<ReviewThread>>
+    );
+    forward!(fetch_check_runs(repo: &RepoRef, head_sha: &str) -> DiffslicerResult<Vec<CheckRun>>);
+    forward!(
+        fetch_pending_approvals(
+            repo: &RepoRef,
+            head_sha: &str,
+        ) -> DiffslicerResult<Vec<PendingWorkflowRun>>
+    );
+    forward!(
+        fetch_check_logs(repo: &RepoRef, check: &CheckRun) -> DiffslicerResult<WorkflowJobLog>
+    );
+    forward!(approve_workflow_run(repo: &RepoRef, run_id: u64) -> DiffslicerResult<()>);
+    forward!(
+        rerun_checks(
+            repo: &RepoRef,
+            checks: &[CheckRun],
+            failed_only: bool,
+        ) -> DiffslicerResult<()>
+    );
+    forward!(
+        submit_review(
+            repo: &RepoRef,
+            number: u64,
+            commit_id: &str,
+            event: ReviewEvent,
+            body: Option<&str>,
+            comments: &[ReviewComment],
+        ) -> DiffslicerResult<()>
+    );
+    forward!(
+        create_review_comment(
+            repo: &RepoRef,
+            number: u64,
+            commit_id: &str,
+            comment: &ReviewComment,
+        ) -> DiffslicerResult<u64>
+    );
+    forward!(
+        reply_to_review_comment(
+            repo: &RepoRef,
+            number: u64,
+            comment_id: u64,
+            body: &str,
+        ) -> DiffslicerResult<u64>
+    );
+    forward!(
+        delete_review_comment(repo: &RepoRef, number: u64, comment_id: u64) -> DiffslicerResult<()>
+    );
+    forward!(
+        update_review_comment(
+            repo: &RepoRef,
+            number: u64,
+            comment_id: u64,
+            body: &str,
+        ) -> DiffslicerResult<()>
+    );
+    forward!(
+        post_pull_request_comment(repo: &RepoRef, number: u64, body: &str) -> DiffslicerResult<()>
+    );
+    forward!(
+        delete_conversation_comment(
+            repo: &RepoRef,
+            number: u64,
+            comment_id: u64,
+        ) -> DiffslicerResult<()>
+    );
+    forward!(
+        update_conversation_comment(
+            repo: &RepoRef,
+            number: u64,
+            comment_id: u64,
+            body: &str,
+        ) -> DiffslicerResult<()>
+    );
+    forward!(
+        fetch_merge_method(repo: &RepoRef, number: u64) -> DiffslicerResult<Option<MergeMethod>>
+    );
+    forward!(
+        merge_pull_request(
+            repo: &RepoRef,
+            number: u64,
+            method: Option<MergeMethod>,
+        ) -> DiffslicerResult<()>
+    );
+    forward!(close_pull_request(repo: &RepoRef, number: u64) -> DiffslicerResult<()>);
+    forward!(
+        set_review_thread_resolved(
+            repo: &RepoRef,
+            number: u64,
+            thread_id: &str,
+            resolved: bool,
+        ) -> DiffslicerResult<()>
+    );
+    forward!(current_user() -> DiffslicerResult<ProviderUser>);
 }
 
 /// An error naming a provider call that would not stand — used by

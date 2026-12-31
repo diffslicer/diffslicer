@@ -4,7 +4,7 @@
 //! once: the picker's rows, the review page's header, and the reviews
 //! list read alike.
 
-use diffslicer_core::github::{PullRequestVerdict, ReviewDecision, ReviewState};
+use diffslicer_git_providers::github::{PullRequestVerdict, ReviewDecision, ReviewState};
 use gpui_kit::{
     App, IntoElement,
     component::{ActiveTheme as _, Sizable as _, tag::Tag},
