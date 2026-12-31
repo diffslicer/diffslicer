@@ -31,7 +31,6 @@ use gpui_kit::{
         input::{Enter, Input, InputState},
         menu::{DropdownMenu as _, PopupMenuItem},
         scroll::ScrollableElement as _,
-        spinner::Spinner,
         tag::Tag,
         text::TextView,
         v_flex,
@@ -2111,11 +2110,11 @@ impl ReviewScreen {
         })
     }
 
-    /// The loading state: the spinner, the pane's fun line, and the way
-    /// out — CANCEL fires the dispatch's cancel token and pops the page
-    /// home; ESC takes the same trip. The status bar carries what
-    /// actually runs — the bar is the source of truth; the pane stands
-    /// on the mood.
+    /// The loading state: the animated logo, the pane's fun line, and
+    /// the way out — CANCEL fires the dispatch's cancel token and pops
+    /// the page home; ESC takes the same trip. The status bar carries
+    /// what actually runs — the bar is the source of truth; the pane
+    /// stands on the mood.
     fn loading_view(&self, cx: &Context<Self>) -> gpui_kit::AnyElement {
         let mood = self.session.loading_mood().to_owned();
         // The handler outlives the render — own the handle.
@@ -2126,7 +2125,7 @@ impl ReviewScreen {
             .h_full()
             .child(
                 ui::status::centered()
-                    .child(Spinner::new())
+                    .child(ui::status::animated_logo())
                     .child(div().text_color(cx.theme().muted_foreground).child(mood))
                     .child(
                         Button::new("cancel-split")

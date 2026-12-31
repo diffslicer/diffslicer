@@ -772,10 +772,10 @@ mod tests {
         );
     }
 
-    /// A fetch still in flight stands the sheet's spinner — the wait
-    /// the sheet stands while the answer weighs, no complaint yet.
+    /// A fetch still in flight stands the sheet's loading pane — the
+    /// wait the sheet stands while the answer weighs, no complaint yet.
     #[gpui_kit::test]
-    fn the_in_flight_fetch_stands_the_sheet_spinner(cx: &mut gpui_kit::TestAppContext) {
+    fn the_in_flight_fetch_stands_the_sheet_loading_pane(cx: &mut gpui_kit::TestAppContext) {
         let (screen, cx) = overview_over(cx, |screen| {
             screen.feedback.begin_discussion_fetch();
         });

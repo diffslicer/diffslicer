@@ -86,13 +86,21 @@ gpui_kit::assets::icon_assets!(
 /// at 16× display size (`rsvg-convert -w 472 images/logo.svg -o
 /// icons/logo.png`); re-render it whenever the SVG changes. GPUI's
 /// `svg()` element paints only a monochrome alpha mask, so the coloured
-/// mark rides as a PNG through `img` instead.
+/// mark rides as a PNG through `img` instead. The loading logo is
+/// `icons/logo-animated.gif`: the same mark with its slice animating
+/// to the cut position and back, rendered frame by frame — `img`
+/// animates GIF frames, where `svg()` would ignore the SMIL.
 struct AppAssets;
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
         if path == "logo.png" {
             return Ok(Some(Cow::Borrowed(include_bytes!("../icons/logo.png"))));
+        }
+        if path == "logo-animated.gif" {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../icons/logo-animated.gif"
+            ))));
         }
         match gpui_kit::assets::Assets::get(path) {
             Some(file) => Ok(Some(file.data)),
@@ -105,6 +113,9 @@ impl AssetSource for AppAssets {
         paths.extend(CatalogIcons.list(path)?);
         if "logo.png".starts_with(path) {
             paths.push("logo.png".into());
+        }
+        if "logo-animated.gif".starts_with(path) {
+            paths.push("logo-animated.gif".into());
         }
         Ok(paths)
     }
@@ -299,6 +310,25 @@ mod tests {
                 .expect("the asset source lists")
                 .contains(&SharedString::from("logo.png")),
             "logo.png is listed"
+        );
+    }
+
+    /// The animated loading logo loads from the asset source too: an
+    /// `img` whose source the source cannot answer draws blank.
+    #[test]
+    fn the_asset_source_carries_the_animated_loading_logo() {
+        let loaded = AppAssets
+            .load("logo-animated.gif")
+            .expect("the asset source answers");
+        assert!(
+            loaded.is_some(),
+            "logo-animated.gif stands in the asset source"
+        );
+        assert!(
+            AssetSource::list(&AppAssets, "")
+                .expect("the asset source lists")
+                .contains(&SharedString::from("logo-animated.gif")),
+            "logo-animated.gif is listed"
         );
     }
 }
