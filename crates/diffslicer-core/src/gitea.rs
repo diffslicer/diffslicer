@@ -219,6 +219,45 @@ impl GiteaClient {
         .await
     }
 
+    /// The review threads assembled from the reviews and their
+    /// comments — the route instances without the flat
+    /// `pulls/{index}/comments` endpoint take. Pending reviews'
+    /// comments stay out, the way the flat route excludes them;
+    /// a review whose comments fail to read stands out rather
+    /// than losing the whole list.
+    async fn review_threads_via_reviews(
+        &self,
+        prefix: &str,
+        number: u64,
+    ) -> DiffslicerResult<Vec<ReviewThread>> {
+        let reviews: Vec<ApiReview> = self
+            .request(
+                Method::GET,
+                &format!("{prefix}/pulls/{number}/reviews"),
+                None,
+            )
+            .await?;
+        let mut comments = Vec::new();
+        for review in reviews {
+            if review
+                .state
+                .as_deref()
+                .is_some_and(|state| state.trim().eq_ignore_ascii_case("pending"))
+            {
+                continue;
+            }
+            comments.extend(
+                self.get_all(&format!(
+                    "{prefix}/pulls/{number}/reviews/{}/comments",
+                    review.id
+                ))
+                .await
+                .unwrap_or_default(),
+            );
+        }
+        Ok(threads_from_review_comments(&comments))
+    }
+
     /// The commit's workflow jobs from the Actions API — every run
     /// on `head_sha`, each one's jobs in API order. An instance
     /// without the runs endpoint (older Gitea) errors here, and
@@ -363,13 +402,21 @@ impl Provider for GiteaClient {
         repo: &RepoRef,
         number: u64,
     ) -> DiffslicerResult<Vec<ReviewThread>> {
-        let comments: Vec<ApiReviewComment> = self
-            .get_all(&format!(
-                "{}/pulls/{number}/comments",
-                Self::repos_prefix(repo)?
-            ))
-            .await?;
-        Ok(threads_from_review_comments(&comments))
+        let prefix = Self::repos_prefix(repo)?;
+        match self
+            .get_all::<ApiReviewComment>(&format!("{prefix}/pulls/{number}/comments"))
+            .await
+        {
+            Ok(comments) => Ok(threads_from_review_comments(&comments)),
+            // Older Gitea has no flat `pulls/{index}/comments` route
+            // (it 404s): assemble the threads from the reviews and
+            // their comments instead — the same reads the reviews
+            // list rides.
+            Err(err) if err.to_string().contains("404") => {
+                self.review_threads_via_reviews(&prefix, number).await
+            }
+            Err(err) => Err(err),
+        }
     }
 
     async fn fetch_check_runs(

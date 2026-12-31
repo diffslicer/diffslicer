@@ -39,6 +39,8 @@ tree-sitter-vue-next = "0.1"
 tree-sitter-hcl = "1.1"
 # App-owned data (recent projects, UI settings) under dirs::cache_dir().
 dirs = "6"
+urlencoding.workspace = true
+
 # The language-server auto-download: reqwest fetches the release assets
 # (the workspace pins the version so it unifies with rig's and the core's
 # copies in the tree). tar/flate2/zip unpack them; xz2 decodes the

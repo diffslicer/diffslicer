@@ -3080,6 +3080,7 @@ dependencies = [
  "tracing-subscriber",
  "tree-sitter-hcl",
  "tree-sitter-vue-next",
+ "urlencoding",
  "xz2",
  "zip",
 ]

@@ -38,6 +38,8 @@ use diffslicer_core::{
     gitea::GiteaClient, github::GithubClient, gitlab::GitlabClient, provider::Provider as _,
 };
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
+#[cfg(not(test))]
+use secrecy::ExposeSecret as _;
 use secrecy::SecretString;
 
 use crate::{gitea_auth, github_auth, gitlab_auth};
@@ -422,11 +424,208 @@ async fn validate_sign_in(
                 .await?
         }
     };
+    let login = (!user.login.trim().is_empty()).then(|| user.login.trim().to_owned());
+    // A token that can read but cannot write signs in to a broken
+    // state: every publish fails later with a bare 403. Test the
+    // scopes the whole functionality needs now, while the message
+    // can still name what to fix.
+    require_scopes(instance, token, login.as_deref()).await?;
     Ok(TokenSignIn {
         instance: instance.clone(),
-        login: (!user.login.trim().is_empty()).then(|| user.login.trim().to_owned()),
+        login,
         avatar_url: user.avatar_url.filter(|url| !url.trim().is_empty()),
     })
+}
+
+/// The scopes diffslicer's whole functionality needs on `kind`:
+/// reading and publishing pull requests, reviews, comments, and
+/// checks. The device flows ask for exactly these (`repo`, `api`);
+/// a pasted token must carry them too.
+const fn required_scopes(kind: ProviderKind) -> &'static [&'static str] {
+    match kind {
+        ProviderKind::Github => &["repo"],
+        ProviderKind::Gitlab => &["api"],
+        // Gitea scopes are per resource, not per forge: the
+        // discussion read (`issues/{n}/comments`) needs `read:issue`
+        // and publishing needs `write:issue` — neither is covered by
+        // `write:repository`, which only implies `read:repository`.
+        ProviderKind::Gitea => &["write:repository", "read:issue", "write:issue", "read:user"],
+    }
+}
+
+/// Whether `granted` covers `required`: an exact match, `all`, or
+/// a Gitea family wildcard (`write:*` over every `write:*`, and a
+/// `write:` scope over the matching `read:` one).
+fn scope_covers(granted: &str, required: &str) -> bool {
+    if granted == "all" || granted == required {
+        return true;
+    }
+    let Some((granted_family, granted_resource)) = granted.split_once(':') else {
+        return false;
+    };
+    let Some((required_family, required_resource)) = required.split_once(':') else {
+        return false;
+    };
+    if granted_resource != "*" && granted_resource != required_resource {
+        return false;
+    }
+    granted_family == required_family || (granted_family == "write" && required_family == "read")
+}
+
+/// The required scopes `granted` does not cover. `None` — the
+/// instance could not report the token's scopes — stands no
+/// missing ones: an unknowable scope set must not block a sign-in
+/// that might be fine (fine-grained GitHub tokens report none).
+fn missing_scopes(kind: ProviderKind, granted: Option<&[String]>) -> Vec<&'static str> {
+    let Some(granted) = granted else {
+        return Vec::new();
+    };
+    required_scopes(kind)
+        .iter()
+        .copied()
+        .filter(|required| !granted.iter().any(|scope| scope_covers(scope, required)))
+        .collect()
+}
+
+#[cfg(not(test))]
+/// Refuse a token that cannot do the whole job: read its scopes
+/// from the instance and name every required one it lacks.
+async fn require_scopes(
+    instance: &ProviderInstance,
+    token: &SecretString,
+    login: Option<&str>,
+) -> DiffslicerResult<()> {
+    let missing = missing_scopes(
+        instance.kind,
+        fetch_scopes(instance, token, login).await.as_deref(),
+    );
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(diffslicer_core::DiffslicerError::Provider(format!(
+        "the {} token lacks the {} scope{} diffslicer needs to publish reviews and comments — \
+         create a token with {} and sign in again",
+        instance.kind.as_str(),
+        missing.join("`, `"),
+        if missing.len() == 1 { "" } else { "s" },
+        missing.join(", "),
+    )))
+}
+
+#[cfg(not(test))]
+/// The token's scopes as the instance reports them, `None` when
+/// the instance cannot say (an older endpoint, a fine-grained
+/// token, an unreadable answer) — the gate stands down then.
+async fn fetch_scopes(
+    instance: &ProviderInstance,
+    token: &SecretString,
+    login: Option<&str>,
+) -> Option<Vec<String>> {
+    match instance.kind {
+        ProviderKind::Github => github_scopes(&instance.api_base(), token).await,
+        ProviderKind::Gitlab => gitlab_scopes(&instance.api_base(), token).await,
+        ProviderKind::Gitea => gitea_scopes(&instance.api_base(), token, login?).await,
+    }
+}
+
+#[cfg(not(test))]
+/// GitHub's `X-OAuth-Scopes` header on any authenticated read:
+/// the scopes the token was granted, comma-separated.
+async fn github_scopes(api_base: &str, token: &SecretString) -> Option<Vec<String>> {
+    let response = scope_http_client()?
+        .get(format!("{}/user", api_base.trim_end_matches('/')))
+        .bearer_auth(token.expose_secret())
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    response
+        .headers()
+        .get("x-oauth-scopes")?
+        .to_str()
+        .ok()?
+        .split(',')
+        .map(str::trim)
+        .filter(|scope| !scope.is_empty())
+        .map(str::to_owned)
+        .collect::<Vec<_>>()
+        .into()
+}
+
+#[cfg(not(test))]
+/// GitLab's `personal_access_tokens/self`: the current token's
+/// own scopes. Absent on older instances and OAuth tokens — both
+/// stand unknown.
+async fn gitlab_scopes(api_base: &str, token: &SecretString) -> Option<Vec<String>> {
+    let response = scope_http_client()?
+        .get(format!(
+            "{}/personal_access_tokens/self",
+            api_base.trim_end_matches('/')
+        ))
+        .bearer_auth(token.expose_secret())
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let body: serde_json::Value = response.json().await.ok()?;
+    Some(
+        body.get("scopes")?
+            .as_array()?
+            .iter()
+            .filter_map(|scope| scope.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+#[cfg(not(test))]
+/// Gitea's token list for the account, matched by the token's
+/// last eight characters — the list's own key for "this token".
+async fn gitea_scopes(api_base: &str, token: &SecretString, login: &str) -> Option<Vec<String>> {
+    let plaintext = token.expose_secret();
+    let last_eight = plaintext.get(plaintext.len().checked_sub(8)?..)?;
+    let response = scope_http_client()?
+        .get(format!(
+            "{}/users/{}/tokens",
+            api_base.trim_end_matches('/'),
+            urlencoding::encode(login)
+        ))
+        .header("Authorization", format!("token {plaintext}"))
+        .send()
+        .await
+        .ok()?;
+    if !response.status().is_success() {
+        return None;
+    }
+    let tokens: Vec<serde_json::Value> = response.json().await.ok()?;
+    Some(
+        tokens
+            .iter()
+            .find(|entry| {
+                entry
+                    .get("token_last_eight")
+                    .and_then(serde_json::Value::as_str)
+                    == Some(last_eight)
+            })?
+            .get("scopes")?
+            .as_array()?
+            .iter()
+            .filter_map(|scope| scope.as_str().map(str::to_owned))
+            .collect(),
+    )
+}
+
+#[cfg(not(test))]
+/// A small client for the scope probes — the sign-in thread's own
+/// runtime, diffslicer's user agent.
+fn scope_http_client() -> Option<reqwest::Client> {
+    reqwest::Client::builder()
+        .user_agent(format!("diffslicer/{}", env!("CARGO_PKG_VERSION")))
+        .build()
+        .ok()
 }
 
 /// The test build refuses the wire: no test spends a forge's rate
@@ -578,6 +777,91 @@ mod tests {
                 "{url} stays provider-less while disabled"
             );
         }
+    }
+
+    #[test]
+    fn a_read_only_gitea_token_lacks_the_write_scope() {
+        // The reported case: a token that reads everything and
+        // writes nothing must fail sign-in, naming the write scopes.
+        let granted = ["read:issue", "read:repository", "read:user"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            missing_scopes(ProviderKind::Gitea, Some(&granted)),
+            vec!["write:repository", "write:issue"]
+        );
+        let granted = ["write:repository", "read:issue", "write:issue", "read:user"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            missing_scopes(ProviderKind::Gitea, Some(&granted)),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn a_repository_only_gitea_token_lacks_the_issue_scopes() {
+        // The reported case: a token minted with just
+        // `write:repository` and `read:user` signed in, then the
+        // overview's `issues/{n}/comments` read 403'd for
+        // `read:issue` — and publishing would 403 for
+        // `write:issue`. `write:repository` implies only
+        // `read:repository`, never the issue scopes.
+        let granted = ["write:repository", "read:user"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            missing_scopes(ProviderKind::Gitea, Some(&granted)),
+            vec!["read:issue", "write:issue"]
+        );
+        // A `write:issue` grant covers the `read:issue` read too.
+        let granted = ["write:repository", "write:issue", "read:user"]
+            .iter()
+            .map(|s| (*s).to_owned())
+            .collect::<Vec<_>>();
+        assert_eq!(
+            missing_scopes(ProviderKind::Gitea, Some(&granted)),
+            Vec::<&str>::new()
+        );
+    }
+
+    #[test]
+    fn scope_wildcards_cover_their_family() {
+        assert!(scope_covers("write:*", "write:repository"));
+        assert!(scope_covers("write:repository", "read:repository"));
+        assert!(scope_covers("all", "write:repository"));
+        assert!(!scope_covers("read:*", "write:repository"));
+        assert!(!scope_covers("read:repository", "write:repository"));
+    }
+
+    #[test]
+    fn unknown_scopes_stand_no_missing_ones() {
+        // An instance that cannot report scopes (fine-grained
+        // GitHub tokens, older GitLab) must not block sign-in.
+        for kind in [
+            ProviderKind::Github,
+            ProviderKind::Gitlab,
+            ProviderKind::Gitea,
+        ] {
+            assert_eq!(missing_scopes(kind, None), Vec::<&str>::new());
+        }
+        let granted = vec!["repo".to_owned()];
+        assert_eq!(
+            missing_scopes(ProviderKind::Github, Some(&granted)),
+            Vec::<&str>::new()
+        );
+        assert_eq!(
+            missing_scopes(ProviderKind::Github, Some(&[])),
+            vec!["repo"]
+        );
+        let granted = vec!["read_api".to_owned()];
+        assert_eq!(
+            missing_scopes(ProviderKind::Gitlab, Some(&granted)),
+            vec!["api"]
+        );
     }
 
     #[test]
