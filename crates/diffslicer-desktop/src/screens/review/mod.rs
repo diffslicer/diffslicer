@@ -372,7 +372,7 @@ impl ReviewScreen {
                 screen.on_watch_event(ev, cx);
             })
         });
-        let remote = crate::git_providers::resolve(&repo_root);
+        let remote = diffslicer_git_providers::git_providers::resolve(&repo_root);
         Self {
             weak,
             stack,

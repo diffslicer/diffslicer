@@ -20,7 +20,7 @@ use diffslicer_core::{
 use futures::channel::oneshot;
 use secrecy::{ExposeSecret as _, SecretString};
 
-use crate::{
+use diffslicer_git_providers::{
     git_providers, gitea_auth,
     github_auth::{self, GithubAuth},
     gitlab_auth,

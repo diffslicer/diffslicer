@@ -157,7 +157,8 @@ fn load_cached_check_at(path: &Path) -> Option<CheckOutcome> {
     // The elapsed time since the check: a stored moment in the future
     // (the clock moved back) fails the subtraction and reads as stale
     // rather than forever fresh.
-    let elapsed = crate::github_auth::unix_now().checked_sub(cached.checked_at_unix)?;
+    let elapsed =
+        diffslicer_git_providers::github_auth::unix_now().checked_sub(cached.checked_at_unix)?;
     let ttl = i64::try_from(CACHE_TTL.as_secs()).unwrap_or(i64::MAX);
     (elapsed >= 0 && elapsed <= ttl).then_some(cached.outcome)
 }
@@ -185,7 +186,7 @@ fn store_check_at(path: &Path, outcome: &CheckOutcome) {
         return;
     }
     let cached = CachedCheck {
-        checked_at_unix: crate::github_auth::unix_now(),
+        checked_at_unix: diffslicer_git_providers::github_auth::unix_now(),
         outcome: outcome.clone(),
     };
     match serde_json::to_string_pretty(&cached) {
@@ -1092,7 +1093,7 @@ mod tests {
         // A moment a day plus an hour back: past the TTL.
         let ttl = i64::try_from(CACHE_TTL.as_secs()).expect("the TTL fits an i64");
         let stale = CachedCheck {
-            checked_at_unix: crate::github_auth::unix_now() - ttl - 3600,
+            checked_at_unix: diffslicer_git_providers::github_auth::unix_now() - ttl - 3600,
             outcome: CheckOutcome::UpToDate,
         };
         fs::write(&path, serde_json::to_string(&stale).expect("serializes")).expect("writes");
@@ -1106,7 +1107,7 @@ mod tests {
         // The clock ran backwards past the stored moment: stale, never
         // forever fresh.
         let future = CachedCheck {
-            checked_at_unix: crate::github_auth::unix_now() + 3600,
+            checked_at_unix: diffslicer_git_providers::github_auth::unix_now() + 3600,
             outcome: CheckOutcome::UpToDate,
         };
         fs::write(&path, serde_json::to_string(&future).expect("serializes")).expect("writes");

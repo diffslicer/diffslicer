@@ -1,0 +1,27 @@
+[package]
+name = "diffslicer-git-providers"
+version.workspace = true
+edition.workspace = true
+
+[lints]
+workspace = true
+
+[features]
+# Test builds of downstream crates (the desktop's) enable this so the
+# stores stand no config directory and no sign-in wire — the same
+# hermetic footing `#[cfg(test)]` gave these modules when they lived
+# in the desktop binary. Never enabled by a normal build.
+test-support = []
+
+[dependencies]
+diffslicer-core = { path = "../diffslicer-core" }
+dirs = "6"
+futures = "0.3"
+reqwest.workspace = true
+secrecy.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tracing.workspace = true
+urlencoding.workspace = true

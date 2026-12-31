@@ -26,6 +26,7 @@ use serde::Serialize as _;
 
 /// The store file's name under the config directory — beside the
 /// GitHub token file, deliberately not touching the config file.
+#[cfg(any(test, not(feature = "test-support")))]
 const TOKEN_FILE: &str = "gitlab_token.json";
 
 /// How far ahead of the expiry a stale token refreshes: a fetch that
@@ -148,7 +149,7 @@ impl GitlabAuth {
 /// The file stem for `host`: lowercased, every non-alphanumeric
 /// character folded to `_`, so `gl.example.com:8443` and
 /// `gl_example_com_8443` can never collide with another host.
-#[cfg(not(test))]
+#[cfg(all(not(test), not(feature = "test-support")))]
 fn host_key(host: &str) -> String {
     host.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -160,7 +161,7 @@ fn host_key(host: &str) -> String {
 /// beside the default instance's `gitlab_token.json`. `None` where no
 /// config directory stands (the test build stands none).
 #[must_use]
-#[cfg(not(test))]
+#[cfg(all(not(test), not(feature = "test-support")))]
 pub fn path_for_host(host: &str) -> Option<PathBuf> {
     dirs::config_dir().map(|dir| {
         dir.join("diffslicer")
@@ -171,7 +172,7 @@ pub fn path_for_host(host: &str) -> Option<PathBuf> {
 /// The test build's stand-in: no store stands, so no sign-in is ever
 /// read — the note on the real path carries the why.
 #[must_use]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const fn path_for_host(_host: &str) -> Option<PathBuf> {
     None
 }
@@ -215,6 +216,7 @@ pub fn clear_for_host(host: &str) {
 }
 
 /// The current Unix time in seconds — the store's expiry clock.
+#[must_use]
 pub fn unix_now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -236,7 +238,7 @@ pub fn unix_now() -> i64 {
 /// developer's rate limits, whatever stands in the real config
 /// directory.
 #[must_use]
-#[cfg(not(test))]
+#[cfg(all(not(test), not(feature = "test-support")))]
 pub fn default_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("diffslicer").join(TOKEN_FILE))
 }
@@ -244,7 +246,7 @@ pub fn default_path() -> Option<PathBuf> {
 /// The test build's stand-in: no store stands, so no sign-in is ever
 /// read — the note on the real path carries the why.
 #[must_use]
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub const fn default_path() -> Option<PathBuf> {
     None
 }
@@ -362,6 +364,9 @@ pub fn clear_at(path: Option<&Path>) {
 /// ride the returned channel out to the page that started it. The
 /// channel ends when the attempt does; a dropped receiver ends the
 /// thread with it.
+/// # Panics
+///
+/// Panics if the GitLab sign-in thread cannot spawn.
 #[must_use]
 pub fn start_sign_in() -> UnboundedReceiver<SignInEvent> {
     let (tx, rx) = mpsc::unbounded();
@@ -400,7 +405,7 @@ fn run_sign_in(tx: &UnboundedSender<SignInEvent>) {
 /// and the refusal rides the caller's `?` out as any failed flow's
 /// would. The test build refuses it here: no test spends GitLab's
 /// rate limits, and no test opens the developer's browser.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 #[allow(clippy::unused_async)] // the refusal stands in for the real call's await
 async fn request_codes() -> DiffslicerResult<gitlab::DeviceCode> {
     Err(diffslicer_core::DiffslicerError::Provider(
@@ -410,7 +415,7 @@ async fn request_codes() -> DiffslicerResult<gitlab::DeviceCode> {
 
 /// The real codes' request: GitLab's device endpoint, as the flow
 /// asks it.
-#[cfg(not(test))]
+#[cfg(all(not(test), not(feature = "test-support")))]
 async fn request_codes() -> DiffslicerResult<gitlab::DeviceCode> {
     gitlab::request_device_code(gitlab::DEFAULT_CLIENT_ID, gitlab::DEVICE_FLOW_SCOPE).await
 }

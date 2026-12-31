@@ -1781,7 +1781,7 @@ fn fetch_pull_head(
     number: u64,
     head_branch: &str,
 ) -> diffslicer_core::DiffslicerResult<String> {
-    let kind = crate::git_providers::resolve(repo).map(|remote| remote.kind);
+    let kind = diffslicer_git_providers::git_providers::resolve(repo).map(|remote| remote.kind);
     match kind {
         Some(diffslicer_core::provider::ProviderKind::Github) | None => {
             git::fetch_pull_ref(repo, git::GITHUB_REMOTE, number)

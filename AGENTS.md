@@ -10,6 +10,8 @@ definitions, references, hover docs — the grouping rides on. Three crates:
 
 - `crates/diffslicer-core` — the engine: git plumbing, the diff arranger, the
   LSP client (`src/lsp/`), the LLM agent.
+- `crates/diffslicer-git-providers` — git-provider instances, per-repository
+  provider selection, and the per-forge sign-in stores.
 - `crates/diffslicer-cli` — the command-line review driver.
 - `crates/diffslicer-desktop` — the GPUI desktop app.
 

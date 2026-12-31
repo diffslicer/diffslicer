@@ -41,11 +41,12 @@ use rig::completion::Effort as Reasoning;
 use secrecy::{ExposeSecret as _, SecretString};
 
 use diffslicer_core::provider::{ProviderInstance, ProviderKind};
+use diffslicer_git_providers::{git_providers, github_auth, gitlab_auth};
 
 use crate::{
     app::{DiffslicerApp, Toast},
     config::{self, LspServerDraft},
-    entity, git_providers, github_auth, gitlab_auth,
+    entity,
     settings::{DiffModePref, TestsFilter},
     ui,
     update::{self, CheckOutcome, InstallTarget, UpdateView},
