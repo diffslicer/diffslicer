@@ -441,8 +441,8 @@ impl Render for PeekSheetView {
     }
 }
 
-/// The pane while the query is in flight: the spinner and the word
-/// being looked up.
+/// The pane while the query is in flight: the animated logo and the
+/// word being looked up.
 fn loading_pane(word: &str, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
     ui::status::loading_pane(format!("Looking up `{word}`…"), cx)
 }

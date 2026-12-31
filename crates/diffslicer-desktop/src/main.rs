@@ -82,29 +82,101 @@ gpui_kit::assets::icon_assets!(
 /// The app's asset source: the default icon bundle plus the catalog icons
 /// the app reaches for beyond it, and the topbar's logo.
 ///
-/// The logo is `icons/logo.png`, a raster of `images/logo.svg` rendered
-/// at 16× display size (`rsvg-convert -w 472 images/logo.svg -o
-/// icons/logo.png`); re-render it whenever the SVG changes. GPUI's
-/// `svg()` element paints only a monochrome alpha mask, so the coloured
-/// mark rides as a PNG through `img` instead.
+/// The logos are rasters of `images/logo.svg` rendered at 16× display
+/// size (`rsvg-convert -w 472 images/logo.svg -o
+/// icons/logos/logo.png`);
+/// re-render them whenever the SVG changes. GPUI's `svg()` element
+/// paints only a monochrome alpha mask, so the coloured mark rides as
+/// a PNG through `img` instead. One static and one animated variant
+/// per registered theme (`logo-{slug}.png` / `.gif`, recolored from
+/// the same geometry) — only the topbar and loading surfaces display
+/// them, so only they get per-theme variants. The loading logo is the
+/// same mark with its slice animating to the cut position and back,
+/// rendered frame by frame — `img` animates GIF frames, where `svg()`
+/// would ignore the SMIL.
 struct AppAssets;
+
+/// Every logo asset the app can serve: the base `logo.png` /
+/// `logo-animated.gif` (the Gruvbox Light painting of `images/logo.svg`,
+/// used as the fallback) plus one static and one animated variant per
+/// registered theme, recolored from the same geometry. Only these two
+/// resources are displayed in-app, so only they get per-theme
+/// variants — the OS app-icon pack stays single-palette.
+const LOGO_ASSETS: &[&str] = &[
+    "logo.png",
+    "logo-animated.gif",
+    "logo-default-light.png",
+    "logo-default-light.gif",
+    "logo-default-dark.png",
+    "logo-default-dark.gif",
+    "logo-gruvbox-light.png",
+    "logo-gruvbox-light.gif",
+    "logo-gruvbox-dark.png",
+    "logo-gruvbox-dark.gif",
+    "logo-catppuccin-latte.png",
+    "logo-catppuccin-latte.gif",
+    "logo-catppuccin-frappe.png",
+    "logo-catppuccin-frappe.gif",
+    "logo-catppuccin-macchiato.png",
+    "logo-catppuccin-macchiato.gif",
+    "logo-catppuccin-mocha.png",
+    "logo-catppuccin-mocha.gif",
+];
 
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
-        if path == "logo.png" {
-            return Ok(Some(Cow::Borrowed(include_bytes!("../icons/logo.png"))));
-        }
-        match gpui_kit::assets::Assets::get(path) {
-            Some(file) => Ok(Some(file.data)),
-            None => CatalogIcons.load(path),
-        }
+        let bytes: &[u8] = match path {
+            "logo.png" => include_bytes!("../icons/logos/logo.png"),
+            "logo-animated.gif" => include_bytes!("../icons/logos/logo-animated.gif"),
+            "logo-default-light.png" => include_bytes!("../icons/logos/logo-default-light.png"),
+            "logo-default-light.gif" => include_bytes!("../icons/logos/logo-default-light.gif"),
+            "logo-default-dark.png" => include_bytes!("../icons/logos/logo-default-dark.png"),
+            "logo-default-dark.gif" => include_bytes!("../icons/logos/logo-default-dark.gif"),
+            "logo-gruvbox-light.png" => include_bytes!("../icons/logos/logo-gruvbox-light.png"),
+            "logo-gruvbox-light.gif" => include_bytes!("../icons/logos/logo-gruvbox-light.gif"),
+            "logo-gruvbox-dark.png" => include_bytes!("../icons/logos/logo-gruvbox-dark.png"),
+            "logo-gruvbox-dark.gif" => include_bytes!("../icons/logos/logo-gruvbox-dark.gif"),
+            "logo-catppuccin-latte.png" => {
+                include_bytes!("../icons/logos/logo-catppuccin-latte.png")
+            }
+            "logo-catppuccin-latte.gif" => {
+                include_bytes!("../icons/logos/logo-catppuccin-latte.gif")
+            }
+            "logo-catppuccin-frappe.png" => {
+                include_bytes!("../icons/logos/logo-catppuccin-frappe.png")
+            }
+            "logo-catppuccin-frappe.gif" => {
+                include_bytes!("../icons/logos/logo-catppuccin-frappe.gif")
+            }
+            "logo-catppuccin-macchiato.png" => {
+                include_bytes!("../icons/logos/logo-catppuccin-macchiato.png")
+            }
+            "logo-catppuccin-macchiato.gif" => {
+                include_bytes!("../icons/logos/logo-catppuccin-macchiato.gif")
+            }
+            "logo-catppuccin-mocha.png" => {
+                include_bytes!("../icons/logos/logo-catppuccin-mocha.png")
+            }
+            "logo-catppuccin-mocha.gif" => {
+                include_bytes!("../icons/logos/logo-catppuccin-mocha.gif")
+            }
+            _ => {
+                return match gpui_kit::assets::Assets::get(path) {
+                    Some(file) => Ok(Some(file.data)),
+                    None => CatalogIcons.load(path),
+                };
+            }
+        };
+        Ok(Some(Cow::Borrowed(bytes)))
     }
 
     fn list(&self, path: &str) -> gpui_kit::Result<Vec<SharedString>> {
         let mut paths = AssetSource::list(&gpui_kit::assets::Assets, path)?;
         paths.extend(CatalogIcons.list(path)?);
-        if "logo.png".starts_with(path) {
-            paths.push("logo.png".into());
+        for logo in LOGO_ASSETS {
+            if logo.starts_with(path) {
+                paths.push((*logo).into());
+            }
         }
         Ok(paths)
     }
@@ -147,6 +219,12 @@ fn main() {
         .with_http_client(std::sync::Arc::new(http_client::ReqwestHttpClient::new()))
         .run(move |cx| {
             gpui_kit::init(cx);
+
+            // Gruvbox becomes the default for both appearances, before
+            // any window (and its theme policy) exists; Catppuccin
+            // registers alongside it as selectable pins.
+            theme::install_gruvbox(cx);
+            theme::install_catppuccin(cx);
 
             // The grammars the component library does not carry — Vue
             // and Terraform's HCL — register before any window exists,
@@ -296,5 +374,45 @@ mod tests {
                 .contains(&SharedString::from("logo.png")),
             "logo.png is listed"
         );
+    }
+
+    /// The animated loading logo loads from the asset source too: an
+    /// `img` whose source the source cannot answer draws blank.
+    #[test]
+    fn the_asset_source_carries_the_animated_loading_logo() {
+        let loaded = AppAssets
+            .load("logo-animated.gif")
+            .expect("the asset source answers");
+        assert!(
+            loaded.is_some(),
+            "logo-animated.gif stands in the asset source"
+        );
+        assert!(
+            AssetSource::list(&AppAssets, "")
+                .expect("the asset source lists")
+                .contains(&SharedString::from("logo-animated.gif")),
+            "logo-animated.gif is listed"
+        );
+    }
+
+    /// Every per-theme logo variant stands in the asset source: a
+    /// theme whose raster was left out draws a blank topbar or
+    /// loading pane the moment it is selected.
+    #[test]
+    fn the_asset_source_carries_every_theme_logo() {
+        let listed = AssetSource::list(&AppAssets, "").expect("the asset source lists");
+        for logo in LOGO_ASSETS {
+            assert!(
+                AppAssets
+                    .load(logo)
+                    .expect("the asset source answers")
+                    .is_some(),
+                "{logo} stands in the asset source"
+            );
+            assert!(
+                listed.contains(&SharedString::from(*logo)),
+                "{logo} is listed"
+            );
+        }
     }
 }

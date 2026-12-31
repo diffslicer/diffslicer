@@ -27,7 +27,7 @@ fn main() {
     // without any cargo would rescan the whole build root on every build.
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
-    println!("cargo:rerun-if-changed=icons/diffslicer.ico");
+    println!("cargo:rerun-if-changed=icons/app/diffslicer.ico");
     // The release workflow stamps the version through DIFFSLICER_VERSION
     // instead of editing the manifest; a plain build falls back to the
     // workspace version. Re-run whenever the variable changes, or a
@@ -46,10 +46,10 @@ fn main() {
     println!("cargo:rustc-env=DIFFSLICER_VERSION={version}");
 
     fs::copy(
-        manifest_dir.join("icons/diffslicer.ico"),
+        manifest_dir.join("icons/app/diffslicer.ico"),
         out_dir.join("diffslicer.ico"),
     )
-    .expect("copy icons/diffslicer.ico into OUT_DIR");
+    .expect("copy icons/app/diffslicer.ico into OUT_DIR");
 
     // VERSIONINFO wants four numeric fields; anything beyond the third dot
     // component (pre-release metadata) is dropped from them.

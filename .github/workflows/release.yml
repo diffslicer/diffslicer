@@ -198,10 +198,10 @@ jobs:
             AppDir/usr/share/licenses/diffslicer pkgroot
           cp target/release/diffslicer-desktop AppDir/usr/bin/
           cp "$crate/packaging/linux/diffslicer.desktop" AppDir/usr/share/applications/
-          cp -a "$crate/icons/hicolor" AppDir/usr/share/icons/
+          cp -a "$crate/icons/app/hicolor" AppDir/usr/share/icons/
           cp LICENSE AppDir/usr/share/licenses/diffslicer/LICENSE
           cp AppDir/usr/share/applications/diffslicer.desktop AppDir/
-          cp "$crate/icons/diffslicer.svg" AppDir/
+          cp "$crate/icons/app/diffslicer.svg" AppDir/
           cp -a AppDir/usr pkgroot/
 
       - name: Create the FHS tarball

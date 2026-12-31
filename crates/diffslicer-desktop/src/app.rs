@@ -1231,7 +1231,7 @@ impl DiffslicerApp {
     pub fn set_theme(&mut self, name: Option<&str>, cx: &mut Context<Self>) {
         self.ui.theme = name.map(str::to_owned);
         self.ui.save();
-        self.apply_theme_pref(name, cx);
+        Self::apply_theme_pref(name, cx);
     }
 
     /// The diff style: persisted here; open review pages pick the setting
@@ -1268,10 +1268,8 @@ impl DiffslicerApp {
 
     /// Theme policy hand-off: an explicit choice wins, with none the app
     /// follows the system appearance.
-    fn apply_theme_pref(&self, name: Option<&str>, cx: &mut Context<Self>) {
-        let _ = self.window_handle.update(cx, |_view, window, cx| {
-            theme::apply(name, window, cx);
-        });
+    fn apply_theme_pref(name: Option<&str>, cx: &mut Context<Self>) {
+        theme::apply(name, cx);
         cx.notify();
     }
 
@@ -1280,7 +1278,7 @@ impl DiffslicerApp {
     /// color scheme via xdg-desktop-portal and fires the window's
     /// appearance observers whenever it flips. While no explicit theme is
     /// pinned, every flip re-syncs.
-    fn watch_system_appearance(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+    fn watch_system_appearance(&mut self, window: &Window, cx: &mut Context<Self>) {
         // A saved theme that no longer exists in the registry is stale:
         // fall back to the system rather than render an unknown theme.
         let pinned = self
@@ -1292,12 +1290,12 @@ impl DiffslicerApp {
         if pinned.is_none() {
             self.ui.theme = None;
         }
-        theme::apply(pinned.as_deref(), window, cx);
+        theme::apply(pinned.as_deref(), cx);
         let weak = self.weak.clone();
-        let subscription = window.observe_window_appearance(move |window, cx| {
+        let subscription = window.observe_window_appearance(move |_window, cx| {
             entity::with_weak(weak.as_ref(), cx, |app, cx| {
                 if app.ui.theme.is_none() {
-                    theme::follow_system(window, cx);
+                    theme::follow_system(cx);
                 }
             });
         });
