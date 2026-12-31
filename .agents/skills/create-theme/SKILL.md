@@ -90,14 +90,19 @@ color over the new palette.
 
 ## 4. Recolor the displayed logos only
 
-The logo's five roles map from the current `~/difflogocut.svg` /
+The logo is a cake of diff, so every theme's logo uses the same
+semantic bands — **top = green (addition), middle = red (deletion),
+bottom = neutral grey** — in that theme's own green/red/grey. Never
+blue or teal as a band color: it reads as a third semantic color the
+logo does not have, and it is how the first per-theme pass went
+wrong. The five roles map from the current `~/difflogocut.svg` /
 `~/difflogouncut.svg` hexes (Gruvbox Light today):
 
 | Role | Current hex | Theme choice |
 |---|---|---|
-| Top band | `#427b58` | Primary accent (blue/aqua) |
-| Middle band | `#9d0006` | Danger accent (red) |
-| Bottom band | `#076678` | Secondary accent (teal/steel blue) |
+| Top band | `#427b58` | The theme's **green** accent |
+| Middle band | `#9d0006` | The theme's **red** accent |
+| Bottom band | `#076678` | Neutral grey (surface/gray scale) |
 | Pale highlight | `#ebdbb2` | Lightest scale color (base/fg0) |
 | Outline | `#282828` | Darkest scale color (text/crust) |
 
