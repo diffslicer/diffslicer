@@ -160,7 +160,7 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::Publish, "Publishing to GitHub…".to_owned())),
+                bar: Some((Activity::Publish, "Publishing review…".to_owned())),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.end_publish(cx);
                     crate::app::toast(
@@ -210,7 +210,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not publish to GitHub: {err}"),
+                                format!("could not publish the review: {err}"),
                                 cx,
                             );
                         }
@@ -220,7 +220,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the GitHub publish was lost — try again",
+                                "the publish was lost — try again",
                                 cx,
                             );
                         }
@@ -373,9 +373,9 @@ impl ReviewScreen {
 /// published comments' count riding beside it.
 fn publish_message(published: usize) -> String {
     match published {
-        0 => "Review submitted to GitHub".to_owned(),
-        1 => "Review submitted to GitHub — 1 comment published".to_owned(),
-        n => format!("Review submitted to GitHub — {n} comments published"),
+        0 => "Review submitted".to_owned(),
+        1 => "Review submitted — 1 comment published".to_owned(),
+        n => format!("Review submitted — {n} comments published"),
     }
 }
 
@@ -388,13 +388,10 @@ mod tests {
         // A review with comments carries the count beside its word.
         assert_eq!(
             publish_message(3),
-            "Review submitted to GitHub — 3 comments published"
+            "Review submitted — 3 comments published"
         );
-        assert_eq!(
-            publish_message(1),
-            "Review submitted to GitHub — 1 comment published"
-        );
+        assert_eq!(publish_message(1), "Review submitted — 1 comment published");
         // A review without comments stands on its own word.
-        assert_eq!(publish_message(0), "Review submitted to GitHub");
+        assert_eq!(publish_message(0), "Review submitted");
     }
 }

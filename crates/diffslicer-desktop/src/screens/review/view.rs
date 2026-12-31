@@ -2367,7 +2367,9 @@ pub(super) fn progress_status_line(progress: Option<&ReviewProgress>) -> Option<
             diffslicer_core::git::GITHUB_REMOTE
         )),
         Some(ReviewProgress::FetchingPullHead { number }) => {
-            Some(format!("Fetching pull request #{number} from GitHub…"))
+            // A `git fetch` off the remote, not a forge API call —
+            // the remote may be GitHub, GitLab, or Gitea.
+            Some(format!("Fetching pull request #{number}…"))
         }
         Some(ReviewProgress::EnsuringLanguageServers) => {
             Some("Checking language servers…".to_owned())
@@ -3790,7 +3792,7 @@ mod tests {
         );
         assert_eq!(
             progress_status_line(Some(&ReviewProgress::FetchingPullHead { number: 42 })),
-            Some("Fetching pull request #42 from GitHub…".to_owned()),
+            Some("Fetching pull request #42…".to_owned()),
             "the head fetch names the pull request"
         );
         assert_eq!(

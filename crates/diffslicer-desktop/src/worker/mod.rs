@@ -1553,8 +1553,8 @@ pub enum ReviewProgress {
         /// The PR's base branch name.
         branch: String,
     },
-    /// Fetching a pull request's head commit from GitHub — the ref the
-    /// diff stands on, fetched whole whether the PR moved or not.
+    /// Fetching a pull request's head commit off the remote — the ref
+    /// the diff stands on, fetched whole whether the PR moved or not.
     FetchingPullHead {
         /// The pull request's number.
         number: u64,
