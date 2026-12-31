@@ -12,6 +12,12 @@ use gpui_kit::{component::Theme, component::ThemeMode, component::theme::ThemeRe
 /// Gruvbox scales, syntax highlighting included.
 const GRUVBOX_THEMES: &str = include_str!("../themes/gruvbox.json");
 
+/// The Catppuccin theme set (Latte, Frappe, Macchiato, Mocha), embedded
+/// from `themes/catppuccin.json` — same remapping onto the official
+/// Catppuccin flavors. Registered alongside Gruvbox but never made the
+/// System default; they are selectable pins in Settings.
+const CATPPUCCIN_THEMES: &str = include_str!("../themes/catppuccin.json");
+
 /// Install the Gruvbox themes as the defaults: register them, then point
 /// the light/dark slots at them so a `None` (System) policy resolves to
 /// Gruvbox instead of the stock grayscale. Pinned themes — Gruvbox or
@@ -33,6 +39,16 @@ pub fn install_gruvbox(cx: &mut gpui_kit::App) {
         theme.dark_theme = dark;
     } else {
         tracing::error!("the Gruvbox themes did not register");
+    }
+}
+
+/// Register the Catppuccin flavors alongside Gruvbox. They are pins
+/// only — the System default stays Gruvbox, so the light/dark slots
+/// are left alone. Called from `main`, right after
+/// [`install_gruvbox`].
+pub fn install_catppuccin(cx: &mut gpui_kit::App) {
+    if let Err(err) = ThemeRegistry::global_mut(cx).load_themes_from_str(CATPPUCCIN_THEMES) {
+        tracing::error!("failed to load the Catppuccin themes: {err}");
     }
 }
 
@@ -109,9 +125,10 @@ pub fn boost_active_row_contrast(cx: &mut gpui_kit::App) {
 /// link in the conversation paints in the body text and reads as plain
 /// prose — only the pointer betrays it. A username escapes this
 /// because the button's link variant carries a solid underline of its
-/// own. Give links a color of their own from the active palette —
-/// Gruvbox aqua (dark) / blue (light), hover and active lifted along
-/// the same scale — and they read as links everywhere: comments, the
+/// own. Give links a color of their own — a blue that reads on every
+/// installed palette, Gruvbox and Catppuccin alike (their blues sit
+/// in the same hue family, so the hover and active lifts ride the
+/// same scale) — and they read as links everywhere: comments, the
 /// description, anywhere the conversation renders Markdown. Runs
 /// beside the row boost on every theme swap and appearance flip, so
 /// the accent survives both.
@@ -119,9 +136,9 @@ pub fn boost_active_row_contrast(cx: &mut gpui_kit::App) {
 pub fn apply_link_accent(cx: &mut gpui_kit::App) {
     Theme::update(cx, |theme| {
         let (link, hover, active) = if theme.is_dark() {
-            (0x8EC07C, 0xB8BB26, 0x83A598)
+            (0x89B4FA, 0x74C7EC, 0xF38BA8)
         } else {
-            (0x076678, 0x427B58, 0x9D0006)
+            (0x1E66F5, 0x209FB5, 0xD20F39)
         };
         theme.link = accent(link);
         theme.link_hover = accent(hover);
@@ -165,6 +182,48 @@ mod tests {
         );
         assert_eq!(light_name, "Gruvbox Light");
         assert_eq!(dark_name, "Gruvbox Dark");
+    }
+
+    /// The Catppuccin flavors register alongside Gruvbox without
+    /// becoming the System default, and Latte / Mocha apply their
+    /// backgrounds when picked.
+    #[gpui_kit::test]
+    #[allow(clippy::needless_pass_by_ref_mut)]
+    fn catppuccin_flavors_register_and_apply(cx: &mut gpui_kit::TestAppContext) {
+        cx.update(gpui_kit::init);
+        cx.update(super::install_gruvbox);
+        cx.update(super::install_catppuccin);
+        let registered = cx.update(|cx| {
+            let registry = ThemeRegistry::global(cx);
+            [
+                "Catppuccin Latte",
+                "Catppuccin Frappe",
+                "Catppuccin Macchiato",
+                "Catppuccin Mocha",
+            ]
+            .iter()
+            .map(|name| registry.themes().contains_key(*name))
+            .collect::<Vec<_>>()
+        });
+        assert!(
+            registered.iter().all(|found| *found),
+            "all four Catppuccin flavors register"
+        );
+        assert_eq!(
+            cx.update(|cx| Theme::global(cx).light_theme.name.to_string()),
+            "Gruvbox Light",
+            "Catppuccin does not take the System default"
+        );
+        cx.update(|cx| super::apply_named("Catppuccin Latte", cx));
+        assert_eq!(
+            cx.update(|cx| Theme::global(cx).colors.background),
+            accent(0xEF_F1_F5)
+        );
+        cx.update(|cx| super::apply_named("Catppuccin Mocha", cx));
+        assert_eq!(
+            cx.update(|cx| Theme::global(cx).colors.background),
+            accent(0x1E_1E_2E)
+        );
     }
 
     /// Changing into either Gruvbox mode applies its palette — the

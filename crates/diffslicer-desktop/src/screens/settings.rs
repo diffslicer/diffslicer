@@ -30,7 +30,7 @@ use gpui_kit::{
             NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,
             Settings, SettingsState,
         },
-        theme::ThemeRegistry,
+        theme::{ThemeConfig, ThemeRegistry},
         v_flex,
     },
     div,
@@ -2991,6 +2991,18 @@ fn save_item(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingItem {
     })
 }
 
+/// The theme dropdown's options, sorted alphabetically by name
+/// (case-insensitive) so the flavors sit together — the registry's own
+/// order groups defaults and light themes before dark ones, scattering
+/// them across the menu.
+fn sorted_theme_options<'a>(
+    themes: impl Iterator<Item = &'a Rc<ThemeConfig>>,
+) -> Vec<(SharedString, SharedString)> {
+    let mut names: Vec<SharedString> = themes.map(|theme| theme.name.clone()).collect();
+    names.sort_by_key(|name| name.to_lowercase());
+    names.into_iter().map(|name| (name.clone(), name)).collect()
+}
+
 /// The theme dropdown: the registry's themes headed by "System" — follow
 /// the OS appearance (the default); a named theme pins it explicitly.
 /// Applied and persisted as it changes. The list is long, so the menu
@@ -3000,15 +3012,9 @@ fn theme_field(
     cx: &Context<SettingsScreen>,
 ) -> SettingField<SharedString> {
     let mut options: Vec<(SharedString, SharedString)> = vec![("".into(), "System".into())];
-    options.extend(
-        ThemeRegistry::global(cx)
-            .sorted_themes()
-            .iter()
-            .map(|theme| {
-                let name: SharedString = theme.name.clone();
-                (name.clone(), name)
-            }),
-    );
+    options.extend(sorted_theme_options(
+        ThemeRegistry::global(cx).themes().values(),
+    ));
     let weak_read = weak_root.cloned();
     let weak_write = weak_root.cloned();
     SettingField::scrollable_dropdown(
@@ -3125,6 +3131,40 @@ fn syntax_field(weak_root: Option<&WeakEntity<DiffslicerApp>>) -> SettingField<b
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn theme_options_sort_alphabetically_by_name() {
+        let make_theme = |theme_name: &str| -> Rc<ThemeConfig> {
+            Rc::new(
+                serde_json::from_value(serde_json::json!({
+                    "name": theme_name,
+                    "mode": "dark",
+                }))
+                .expect("a bare theme config parses"),
+            )
+        };
+        let options = sorted_theme_options(
+            [
+                make_theme("Gruvbox Light"),
+                make_theme("Catppuccin Mocha"),
+                make_theme("Default Dark"),
+                make_theme("Catppuccin Latte"),
+                make_theme("Gruvbox Dark"),
+            ]
+            .iter(),
+        );
+        let names: Vec<&str> = options.iter().map(|(value, _)| value.as_ref()).collect();
+        assert_eq!(
+            names,
+            [
+                "Catppuccin Latte",
+                "Catppuccin Mocha",
+                "Default Dark",
+                "Gruvbox Dark",
+                "Gruvbox Light",
+            ]
+        );
+    }
 
     #[test]
     fn api_type_spelling_matches_serde() {

@@ -160,8 +160,10 @@ fn main() {
             gpui_kit::init(cx);
 
             // Gruvbox becomes the default for both appearances, before
-            // any window (and its theme policy) exists.
+            // any window (and its theme policy) exists; Catppuccin
+            // registers alongside it as selectable pins.
             theme::install_gruvbox(cx);
+            theme::install_catppuccin(cx);
 
             // The grammars the component library does not carry — Vue
             // and Terraform's HCL — register before any window exists,
