@@ -17,6 +17,7 @@ mod comments;
 mod config;
 mod dispatch;
 mod entity;
+mod git_providers;
 mod gitea_auth;
 mod github_auth;
 mod gitlab_auth;

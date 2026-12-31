@@ -9,14 +9,15 @@
 //! self-hosted instance joins by storing a sign-in for its host.
 //!
 //! Normalization into the common model happens here, at the
-//! boundary: Gitea's commit statuses become [`CheckRun`]s, its
-//! review comments — grouped by their `in_reply_to_id` parentage —
-//! become [`ReviewThread`]s, and its pull requests become
-//! [`PullRequest`]s. What Gitea cannot express degrades honestly:
-//! there is no computed review decision (an empty list), no
-//! fork-approval gate (an empty pending list), no thread resolution
-//! or job logs (an error naming the gap, never a faked stand), and
-//! no check re-run for commit statuses.
+//! boundary: Gitea's Actions jobs become [`CheckRun`]s (commit
+//! statuses stand behind them for instances without the Actions
+//! runs endpoint), its review comments — grouped by their
+//! `in_reply_to_id` parentage — become [`ReviewThread`]s, and its
+//! pull requests become [`PullRequest`]s. What Gitea cannot
+//! express degrades honestly: there is no computed review decision
+//! (an empty list), no fork-approval gate (an empty pending
+//! list), and no thread resolution (an error naming the gap,
+//! never a faked stand).
 
 use reqwest::Method;
 use secrecy::{ExposeSecret as _, SecretString};
@@ -217,6 +218,65 @@ impl GiteaClient {
         )
         .await
     }
+
+    /// The commit's workflow jobs from the Actions API — every run
+    /// on `head_sha`, each one's jobs in API order. An instance
+    /// without the runs endpoint (older Gitea) errors here, and
+    /// the caller falls back to commit statuses.
+    async fn actions_checks(
+        &self,
+        repo: &RepoRef,
+        head_sha: &str,
+    ) -> DiffslicerResult<Vec<CheckRun>> {
+        let prefix = Self::repos_prefix(repo)?;
+        let runs: ApiWorkflowRuns = self
+            .request(
+                Method::GET,
+                &format!(
+                    "{prefix}/actions/runs?head_sha={}",
+                    urlencoding::encode(head_sha)
+                ),
+                None,
+            )
+            .await?;
+        let mut checks = Vec::new();
+        for run in runs.workflow_runs {
+            let jobs: ApiWorkflowJobs = self
+                .request(
+                    Method::GET,
+                    &format!("{prefix}/actions/runs/{}/jobs", run.id),
+                    None,
+                )
+                .await?;
+            checks.extend(jobs.jobs.into_iter().map(|job| job_to_check(job, &run)));
+        }
+        Ok(checks)
+    }
+
+    /// The commit's checks from its commit statuses — the fallback
+    /// for instances without the Actions runs endpoint and for CI
+    /// that only posts statuses. The endpoint reports every status
+    /// ever posted for the commit — one per CI re-run of a context
+    /// — so only the latest report per context stands, the way
+    /// GitHub's `filter=latest` reads it.
+    async fn status_checks(
+        &self,
+        repo: &RepoRef,
+        head_sha: &str,
+    ) -> DiffslicerResult<Vec<CheckRun>> {
+        let statuses: Vec<ApiStatus> = self
+            .get_all(&format!(
+                "{}/commits/{}/statuses",
+                Self::repos_prefix(repo)?,
+                urlencoding::encode(head_sha)
+            ))
+            .await?;
+        let web_base = format!("https://{}", repo.host);
+        Ok(latest_statuses(statuses)
+            .into_iter()
+            .map(|status| status_to_check(status, &web_base))
+            .collect())
+    }
 }
 
 #[allow(clippy::unused_async, clippy::unused_async_trait_impl)]
@@ -317,14 +377,21 @@ impl Provider for GiteaClient {
         repo: &RepoRef,
         head_sha: &str,
     ) -> DiffslicerResult<Vec<CheckRun>> {
-        let statuses: Vec<ApiStatus> = self
-            .get_all(&format!(
-                "{}/commits/{}/statuses",
-                Self::repos_prefix(repo)?,
-                urlencoding::encode(head_sha)
-            ))
-            .await?;
-        Ok(statuses.into_iter().map(status_to_check).collect())
+        // The Actions API is the source of truth: a job's status
+        // there settles when the job settles. Commit statuses lag
+        // behind — Gitea posts a fresh `pending` row per transition
+        // and its `updated_at` is just `created_at`, so the latest
+        // report per context is a guess, not a fact. Instances too
+        // old for the runs endpoint, and non-Actions CI that only
+        // ever posts statuses, fall back to the statuses read.
+        match self.actions_checks(repo, head_sha).await {
+            Ok(checks) if !checks.is_empty() => Ok(checks),
+            Ok(_) => self.status_checks(repo, head_sha).await,
+            Err(err) => {
+                tracing::debug!("the Actions runs read fell back to commit statuses: {err}");
+                self.status_checks(repo, head_sha).await
+            }
+        }
     }
 
     async fn fetch_pending_approvals(
@@ -338,9 +405,43 @@ impl Provider for GiteaClient {
 
     async fn fetch_check_logs(
         &self,
-        _repo: &RepoRef,
+        repo: &RepoRef,
         check: &CheckRun,
     ) -> DiffslicerResult<WorkflowJobLog> {
+        // The job's steps ride its detail read — best effort: a
+        // failed read leaves the log text standing alone.
+        let steps = match self
+            .request::<ApiWorkflowJob>(
+                Method::GET,
+                &format!("{}/actions/jobs/{}", Self::repos_prefix(repo)?, check.id),
+                None,
+            )
+            .await
+        {
+            Ok(job) => job.steps.into_iter().map(step_to_log_step).collect(),
+            Err(_) => Vec::new(),
+        };
+        // The log serves once the job settles; mid-run there is no
+        // log to read yet, and the sheet stands its wait.
+        let (text, error) = if check.status.eq_ignore_ascii_case("completed") {
+            match self
+                .request_text(
+                    Method::GET,
+                    &format!(
+                        "{}/actions/jobs/{}/logs",
+                        Self::repos_prefix(repo)?,
+                        check.id
+                    ),
+                    None,
+                )
+                .await
+            {
+                Ok(text) => (Some(text), None),
+                Err(err) => (None, Some(err.to_string())),
+            }
+        } else {
+            (None, None)
+        };
         Ok(WorkflowJobLog {
             workflow_name: None,
             name: check.name.clone(),
@@ -348,9 +449,9 @@ impl Provider for GiteaClient {
             conclusion: check.conclusion.clone(),
             started_at: check.started_at.clone(),
             completed_at: check.completed_at.clone(),
-            text: None,
-            error: Some("Gitea commit statuses carry no job logs".to_owned()),
-            steps: Vec::new(),
+            text,
+            error,
+            steps,
         })
     }
 
@@ -363,14 +464,45 @@ impl Provider for GiteaClient {
 
     async fn rerun_checks(
         &self,
-        _repo: &RepoRef,
-        _checks: &[CheckRun],
-        _failed_only: bool,
+        repo: &RepoRef,
+        checks: &[CheckRun],
+        failed_only: bool,
     ) -> DiffslicerResult<()> {
-        Err(provider_error(
-            ProviderKind::Gitea,
-            "Gitea commit statuses cannot be re-run through the API",
-        ))
+        // The run's ID anchors the re-run (`check_suite_id` on an
+        // Actions check); checks from the statuses fallback carry
+        // none and cannot be re-run through the API.
+        let mut run_ids: Vec<u64> = Vec::new();
+        for check in checks {
+            if let Some(run_id) = check.check_suite_id
+                && !run_ids.contains(&run_id)
+            {
+                run_ids.push(run_id);
+            }
+        }
+        if run_ids.is_empty() {
+            return Err(provider_error(
+                ProviderKind::Gitea,
+                "these checks carry no workflow run to re-run",
+            ));
+        }
+        let endpoint = if failed_only {
+            "rerun-failed-jobs"
+        } else {
+            "rerun"
+        };
+        for run_id in run_ids {
+            self.request_unit(
+                Method::POST,
+                &format!(
+                    "{}/actions/runs/{run_id}/{endpoint}",
+                    Self::repos_prefix(repo)?
+                ),
+                None,
+                false,
+            )
+            .await?;
+        }
+        Ok(())
     }
 
     async fn submit_review(
@@ -711,6 +843,71 @@ struct ApiStatus {
     updated_at: String,
 }
 
+/// One workflow run as the Actions API lists it — only the fields
+/// the checks read.
+#[derive(serde::Deserialize)]
+struct ApiWorkflowRun {
+    id: u64,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    display_title: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    event: String,
+}
+
+/// The runs list's envelope: `workflow_runs`, never a bare array.
+#[derive(serde::Deserialize)]
+struct ApiWorkflowRuns {
+    #[serde(default)]
+    workflow_runs: Vec<ApiWorkflowRun>,
+}
+
+/// One workflow job as the Actions API lists it. `status` is the
+/// GitHub-shaped spelling the server folds its own states into
+/// (`queued` / `pending` / `requested` / `in_progress` /
+/// `completed`), `conclusion` standing only when completed.
+#[derive(serde::Deserialize)]
+struct ApiWorkflowJob {
+    id: u64,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    name: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    status: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    conclusion: String,
+    #[serde(default)]
+    html_url: Option<String>,
+    #[serde(default)]
+    run_id: u64,
+    #[serde(default)]
+    steps: Vec<ApiWorkflowStep>,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    started_at: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    completed_at: String,
+}
+
+/// The jobs list's envelope: `jobs`, never a bare array.
+#[derive(serde::Deserialize)]
+struct ApiWorkflowJobs {
+    #[serde(default)]
+    jobs: Vec<ApiWorkflowJob>,
+}
+
+/// One step of a workflow job, as the job detail carries it.
+#[derive(serde::Deserialize)]
+struct ApiWorkflowStep {
+    #[serde(default, deserialize_with = "null_as_empty")]
+    name: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    status: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    conclusion: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    started_at: String,
+    #[serde(default, deserialize_with = "null_as_empty")]
+    completed_at: String,
+}
+
 // ----------------------------------------------------------------------
 // Normalization into the common model
 // ----------------------------------------------------------------------
@@ -933,7 +1130,92 @@ fn threads_from_review_comments(comments: &[ApiReviewComment]) -> Vec<ReviewThre
     threads
 }
 
-fn status_to_check(status: ApiStatus) -> CheckRun {
+/// An Actions job as a check run: the job's own ID anchors its
+/// logs, the run's ID anchors its re-run (`check_suite_id`).
+fn job_to_check(job: ApiWorkflowJob, run: &ApiWorkflowRun) -> CheckRun {
+    let (status, conclusion) = normalize_job_status(&job.status, &job.conclusion);
+    let mut name = job.name.trim().to_owned();
+    if !run.display_title.trim().is_empty() {
+        name = format!("{} / {name}", run.display_title.trim());
+        if !run.event.trim().is_empty() {
+            name = format!("{name} ({})", run.event.trim());
+        }
+    }
+    CheckRun {
+        id: job.id,
+        name,
+        status,
+        conclusion: conclusion.clone(),
+        html_url: job.html_url.filter(|url| !url.trim().is_empty()),
+        app_slug: Some("gitea-actions".to_owned()),
+        check_suite_id: Some(job.run_id),
+        started_at: (!job.started_at.trim().is_empty()).then_some(job.started_at),
+        completed_at: (!job.completed_at.trim().is_empty() && conclusion.is_some())
+            .then_some(job.completed_at),
+    }
+}
+
+/// The Actions job's status and conclusion folded into the common
+/// vocabulary the UI folds: the server already spells the states
+/// GitHub-shaped, so this only guards the open ends — a completed
+/// job without a conclusion stands no conclusion, an unspelled
+/// state stands as itself.
+fn normalize_job_status(status: &str, conclusion: &str) -> (String, Option<String>) {
+    let status = status.trim().to_ascii_lowercase();
+    match status.as_str() {
+        "completed" => (
+            "completed".to_owned(),
+            (!conclusion.trim().is_empty()).then(|| conclusion.trim().to_owned()),
+        ),
+        "queued" | "pending" | "requested" | "waiting" | "in_progress" | "running" => {
+            (status, None)
+        }
+        other => (other.to_owned(), None),
+    }
+}
+
+/// One Actions step as a log step — the server spells its states
+/// the same GitHub-shaped way, so the fields ride as sent.
+fn step_to_log_step(step: ApiWorkflowStep) -> crate::provider::WorkflowJobStep {
+    crate::provider::WorkflowJobStep {
+        name: step.name.trim().to_owned(),
+        status: step.status.trim().to_ascii_lowercase(),
+        conclusion: (!step.conclusion.trim().is_empty()).then(|| step.conclusion.trim().to_owned()),
+        started_at: (!step.started_at.trim().is_empty()).then_some(step.started_at),
+        completed_at: (!step.completed_at.trim().is_empty()).then_some(step.completed_at),
+    }
+}
+
+/// The latest report per context, in first-seen context order:
+/// `/statuses` lists every report a CI posted for the commit, and
+/// only the newest one per context describes the commit's check.
+/// Newest by `updated_at`, then `created_at` — both RFC 3339
+/// stamps, so their string order is their time order; an equal
+/// stamp keeps the later report in the list.
+fn latest_statuses(statuses: Vec<ApiStatus>) -> Vec<ApiStatus> {
+    let mut latest: Vec<ApiStatus> = Vec::new();
+    for status in statuses {
+        match latest
+            .iter()
+            .position(|kept| kept.context.trim() == status.context.trim())
+        {
+            Some(index) => {
+                if (status.updated_at.as_str(), status.created_at.as_str())
+                    >= (
+                        latest[index].updated_at.as_str(),
+                        latest[index].created_at.as_str(),
+                    )
+                {
+                    latest[index] = status;
+                }
+            }
+            None => latest.push(status),
+        }
+    }
+    latest
+}
+
+fn status_to_check(status: ApiStatus, web_base: &str) -> CheckRun {
     let (check_status, conclusion) = match status.state.trim().to_ascii_lowercase().as_str() {
         "pending" | "waiting" | "queued" | "running" => ("in_progress".to_owned(), None),
         "success" => ("completed".to_owned(), Some("success".to_owned())),
@@ -949,13 +1231,32 @@ fn status_to_check(status: ApiStatus) -> CheckRun {
         name: status.context.trim().to_owned(),
         status: check_status,
         conclusion: conclusion.clone(),
-        html_url: status.target_url.filter(|url| !url.trim().is_empty()),
+        html_url: status
+            .target_url
+            .filter(|url| !url.trim().is_empty())
+            .map(|url| absolute_target_url(&url, web_base)),
         app_slug: None,
         check_suite_id: None,
         started_at: (!status.created_at.trim().is_empty()).then_some(status.created_at),
         completed_at: (!status.updated_at.trim().is_empty() && conclusion.is_some())
             .then_some(status.updated_at),
     }
+}
+
+/// `target_url` as an absolute URL: Gitea's Actions post a path
+/// (`/owner/repo/actions/runs/1`) as often as a full URL, and a
+/// scheme-less value opens nowhere. A URL already carrying a
+/// scheme stands as sent.
+fn absolute_target_url(target_url: &str, web_base: &str) -> String {
+    let url = target_url.trim();
+    if url.contains("://") || url.starts_with("//") {
+        return url.to_owned();
+    }
+    format!(
+        "{}/{}",
+        web_base.trim_end_matches('/'),
+        url.trim_start_matches('/')
+    )
 }
 
 /// One inline comment as the review APIs carry it: the anchor
@@ -1121,7 +1422,7 @@ mod tests {
             "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:00:00Z"
         }))
         .expect("parses");
-        let check = status_to_check(pending);
+        let check = status_to_check(pending, "https://git.example.com");
         assert_eq!(check.status, "in_progress");
         assert_eq!(check.conclusion, None);
         assert_eq!(check.completed_at, None);
@@ -1132,12 +1433,104 @@ mod tests {
             "target_url": "https://example.test/run/2"
         }))
         .expect("parses");
-        let check = status_to_check(failed);
+        let check = status_to_check(failed, "https://git.example.com");
         assert_eq!(check.status, "completed");
         assert_eq!(check.conclusion.as_deref(), Some("failure"));
         assert_eq!(
             check.html_url.as_deref(),
             Some("https://example.test/run/2")
+        );
+    }
+
+    #[test]
+    fn repeated_reports_keep_only_the_latest_per_context() {
+        // The `/statuses` answer lists every report: an Actions
+        // re-run posts the same context again. Only the newest
+        // report per context stands — an older success must not
+        // resurrect beside its newer failure.
+        let statuses: Vec<ApiStatus> = serde_json::from_value(serde_json::json!([
+            { "id": 1, "context": "Format / ruff-format", "state": "pending",
+              "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:01:00Z" },
+            { "id": 2, "context": "Format / ruff-format", "state": "success",
+              "created_at": "2026-01-01T00:02:00Z", "updated_at": "2026-01-01T00:03:00Z" },
+            { "id": 3, "context": "Format / ruff-format", "state": "failure",
+              "created_at": "2026-01-01T00:04:00Z", "updated_at": "2026-01-01T00:05:00Z" },
+            { "id": 4, "context": "Test / pytest", "state": "success",
+              "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:01:00Z" }
+        ]))
+        .expect("statuses parse");
+        let latest = latest_statuses(statuses);
+        assert_eq!(latest.len(), 2);
+        assert_eq!(latest[0].id, 3);
+        assert_eq!(latest[0].state, "failure");
+        assert_eq!(latest[1].id, 4);
+    }
+
+    #[test]
+    fn an_actions_job_becomes_a_check_with_its_run_anchor() {
+        let run: ApiWorkflowRun = serde_json::from_value(serde_json::json!({
+            "id": 7, "display_title": "Format", "event": "pull_request"
+        }))
+        .expect("run parses");
+        let job: ApiWorkflowJob = serde_json::from_value(serde_json::json!({
+            "id": 42, "name": "ruff-format", "status": "completed", "conclusion": "success",
+            "html_url": "https://git.example.com/o/r/actions/runs/7/jobs/42",
+            "run_id": 7,
+            "started_at": "2026-01-01T00:00:00Z", "completed_at": "2026-01-01T00:02:00Z"
+        }))
+        .expect("job parses");
+        let check = job_to_check(job, &run);
+        assert_eq!(check.id, 42);
+        assert_eq!(check.name, "Format / ruff-format (pull_request)");
+        assert_eq!(check.status, "completed");
+        assert_eq!(check.conclusion.as_deref(), Some("success"));
+        assert_eq!(check.app_slug.as_deref(), Some("gitea-actions"));
+        // The run ID anchors the re-run; the job ID anchors the logs.
+        assert_eq!(check.check_suite_id, Some(7));
+        assert_eq!(check.completed_at.as_deref(), Some("2026-01-01T00:02:00Z"));
+    }
+
+    #[test]
+    fn an_in_progress_actions_job_carries_no_conclusion() {
+        let run: ApiWorkflowRun = serde_json::from_value(serde_json::json!({
+            "id": 7, "display_title": "", "event": ""
+        }))
+        .expect("run parses");
+        let job: ApiWorkflowJob = serde_json::from_value(serde_json::json!({
+            "id": 43, "name": "pytest", "status": "in_progress",
+            "run_id": 7, "started_at": "2026-01-01T00:00:00Z"
+        }))
+        .expect("job parses");
+        let check = job_to_check(job, &run);
+        assert_eq!(check.name, "pytest");
+        assert_eq!(check.status, "in_progress");
+        assert_eq!(check.conclusion, None);
+        assert_eq!(check.completed_at, None);
+        // Queued spellings fold to the queued display state.
+        assert_eq!(
+            normalize_job_status("queued", ""),
+            ("queued".to_owned(), None)
+        );
+        assert_eq!(
+            normalize_job_status("requested", ""),
+            ("requested".to_owned(), None)
+        );
+    }
+
+    #[test]
+    fn a_relative_target_url_resolves_against_the_instance() {
+        // Gitea's Actions report the run as a path; a scheme-less
+        // URL opens nowhere, so it resolves against the web root.
+        let status: ApiStatus = serde_json::from_value(serde_json::json!({
+            "id": 1, "context": "ci/tests", "state": "success",
+            "created_at": "2026-01-01T00:00:00Z", "updated_at": "2026-01-01T00:01:00Z",
+            "target_url": "/owner/repo/actions/runs/9"
+        }))
+        .expect("parses");
+        let check = status_to_check(status, "https://git.example.com:8443");
+        assert_eq!(
+            check.html_url.as_deref(),
+            Some("https://git.example.com:8443/owner/repo/actions/runs/9")
         );
     }
 

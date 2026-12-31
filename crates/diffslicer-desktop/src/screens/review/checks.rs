@@ -701,7 +701,7 @@ pub(super) fn rerunnable_checks(checks: &[CheckRun]) -> Vec<&CheckRun> {
         .iter()
         .filter(|run| {
             let is_ci = match run.app_slug.as_deref() {
-                Some("github-actions") => run.check_suite_id.is_some(),
+                Some("github-actions" | "gitea-actions") => run.check_suite_id.is_some(),
                 Some("gitlab-ci") => true,
                 _ => false,
             };
@@ -1001,13 +1001,15 @@ pub(super) enum CheckClick {
 /// status and the suite are already in the list, nothing else asked.
 #[must_use]
 pub(super) fn check_click(run: &CheckRun) -> CheckClick {
+    // A page without a scheme opens nowhere — a relative URL an
+    // adapter let through stands the row inert rather than erroring.
     let page = run
         .html_url
         .as_deref()
         .map(str::trim)
-        .filter(|url| !url.is_empty())
+        .filter(|url| !url.is_empty() && url.contains("://"))
         .map(str::to_owned);
-    if run.app_slug.as_deref() == Some("gitlab-ci") {
+    if matches!(run.app_slug.as_deref(), Some("gitlab-ci" | "gitea-actions")) {
         // The job's own ID anchors the log fetch: a completed job
         // stands the sheet, a running one has no log yet.
         return if run.status.eq_ignore_ascii_case("completed") {
@@ -2020,11 +2022,16 @@ mod tests {
         // A check with no app at all routes by its page alone.
         let bare = run(3, "mystery", "completed", Some("success"));
         assert_eq!(check_click(&bare), CheckClick::Inert);
-        let mut bare_with_page = bare;
+        let mut bare_with_page = bare.clone();
         bare_with_page.html_url = Some("https://example.com/check".to_owned());
         assert_eq!(
             check_click(&bare_with_page),
             CheckClick::Url("https://example.com/check".to_owned())
         );
+        // A scheme-less page (a relative target_url an adapter let
+        // through) stands inert, never an unopenable URL.
+        let mut relative = bare;
+        relative.html_url = Some("/owner/repo/actions/runs/9".to_owned());
+        assert_eq!(check_click(&relative), CheckClick::Inert);
     }
 }

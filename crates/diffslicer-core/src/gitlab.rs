@@ -1904,6 +1904,7 @@ mod tests {
         .expect("client");
         let repo = RepoRef {
             kind: ProviderKind::Gitlab,
+            instance_id: "gitlab".to_owned(),
             host: "gitlab.com".to_owned(),
             path: "group/repo".to_owned(),
         };
@@ -1981,6 +1982,7 @@ mod tests {
         .expect("client");
         let repo = RepoRef {
             kind: ProviderKind::Gitlab,
+            instance_id: "gitlab".to_owned(),
             host: "gitlab.com".to_owned(),
             path: "group/repo".to_owned(),
         };
@@ -2069,6 +2071,7 @@ mod tests {
         .expect("client");
         let repo = RepoRef {
             kind: ProviderKind::Gitlab,
+            instance_id: "gitlab".to_owned(),
             host: "gitlab.com".to_owned(),
             path: "group/repo".to_owned(),
         };
@@ -2170,6 +2173,7 @@ mod tests {
     fn the_project_segment_requires_gitlab() {
         let gitlab = RepoRef {
             kind: ProviderKind::Gitlab,
+            instance_id: "gitlab".to_owned(),
             host: "gitlab.com".to_owned(),
             path: "group/sub/repo".to_owned(),
         };
@@ -2179,6 +2183,7 @@ mod tests {
         );
         let github = RepoRef {
             kind: ProviderKind::Github,
+            instance_id: "github".to_owned(),
             host: "github.com".to_owned(),
             path: "owner/repo".to_owned(),
         };

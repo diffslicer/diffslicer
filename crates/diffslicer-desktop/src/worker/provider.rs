@@ -15,13 +15,13 @@ use diffslicer_core::{
     gitea::GiteaClient,
     github::{self, CheckRun},
     gitlab::{self, GitlabClient},
-    provider::{Provider, ProviderKind, ProviderUser, RepoRef, parse_remote_with_gitea_instances},
+    provider::{Provider, ProviderKind, ProviderUser, RepoRef},
 };
 use futures::channel::oneshot;
 use secrecy::{ExposeSecret as _, SecretString};
 
 use crate::{
-    gitea_auth,
+    git_providers, gitea_auth,
     github_auth::{self, GithubAuth},
     gitlab_auth,
 };
@@ -771,18 +771,28 @@ async fn fetch_pull_requests(
     if !project_open {
         return Err("no project is open".to_owned());
     }
-    // The integration applies only with a forge origin and a stored
-    // sign-in; without either the section stays hidden — silence,
-    // not an error.
-    let remote = git::remote_url(repo, git::GITHUB_REMOTE)
-        .as_deref()
-        .and_then(|url| parse_remote_with_gitea_instances(url, &gitea_auth::instance_base_urls()));
-    let Some(remote) = remote else {
+    // The integration applies only with a forge origin the
+    // repository's provider selection allows and a stored sign-in;
+    // without either the section stays hidden — silence, not an
+    // error.
+    let Some(remote) = git_providers::resolve(repo) else {
         return Ok(None);
     };
     let signed_in = match remote.kind {
-        ProviderKind::Github => github_auth::load_at(auth.github.as_deref()).is_some(),
-        ProviderKind::Gitlab => gitlab_auth::load_at(auth.gitlab.as_deref()).is_some(),
+        ProviderKind::Github => {
+            if github_auth::is_default_host(&remote.host) {
+                github_auth::load_at(auth.github.as_deref()).is_some()
+            } else {
+                github_auth::load_for_host(&remote.host).is_some()
+            }
+        }
+        ProviderKind::Gitlab => {
+            if gitlab_auth::is_default_host(&remote.host) {
+                gitlab_auth::load_at(auth.gitlab.as_deref()).is_some()
+            } else {
+                gitlab_auth::load_for_host(&remote.host).is_some()
+            }
+        }
         ProviderKind::Gitea => gitea_auth::load_for_host(&remote.host).is_some(),
     };
     if !signed_in {
@@ -1124,38 +1134,66 @@ async fn provider_context(
     repo: &std::path::Path,
     auth: AuthPaths,
 ) -> Result<(ProviderClient, RepoRef), String> {
-    let Some(url) = git::remote_url(repo, git::GITHUB_REMOTE) else {
+    if git::remote_url(repo, git::GITHUB_REMOTE).is_none() {
         return Err(format!(
             "`{}` has no `{}` remote — only a forge repository can publish to its forge",
             repo.display(),
             git::GITHUB_REMOTE
         ));
-    };
-    let Some(remote) = parse_remote_with_gitea_instances(&url, &gitea_auth::instance_base_urls())
-    else {
+    }
+    let Some(remote) = git_providers::resolve(repo) else {
         return Err(format!(
-            "the `{}` remote of `{}` is no forge repository diffslicer serves — comments can only be published to a forge",
+            "the `{}` remote of `{}` is no forge repository diffslicer serves under its \
+             provider selection — comments can only be published to a forge",
             git::GITHUB_REMOTE,
             repo.display()
         ));
     };
     match remote.kind {
         ProviderKind::Github => {
-            let auth = current_github_auth(auth.github.as_deref()).await?;
-            github::GithubClient::try_new(auth.access_token)
-                .map(|client| (ProviderClient::Github(client), remote))
-                .map_err(|err| err.to_string())
+            if github_auth::is_default_host(&remote.host) {
+                let auth = current_github_auth(auth.github.as_deref()).await?;
+                github::GithubClient::try_new(auth.access_token)
+                    .map(|client| (ProviderClient::Github(client), remote))
+                    .map_err(|err| err.to_string())
+            } else {
+                // A GitHub Enterprise instance signs in with a pasted
+                // token: no refresh grant, the stored token rides as-is.
+                let Some(auth) = github_auth::load_for_host(&remote.host) else {
+                    return Err(format!(
+                        "no GitHub sign-in is stored for {} — sign in from Settings → Git providers",
+                        remote.host
+                    ));
+                };
+                github::GithubClient::with_api_base(auth.access_token, &remote.api_base())
+                    .map(|client| (ProviderClient::Github(client), remote))
+                    .map_err(|err| err.to_string())
+            }
         }
         ProviderKind::Gitlab => {
-            let auth = current_gitlab_auth(auth.gitlab.as_deref()).await?;
-            GitlabClient::try_new(auth.access_token)
-                .map(|client| (ProviderClient::Gitlab(client), remote))
-                .map_err(|err| err.to_string())
+            if gitlab_auth::is_default_host(&remote.host) {
+                let auth = current_gitlab_auth(auth.gitlab.as_deref()).await?;
+                GitlabClient::try_new(auth.access_token)
+                    .map(|client| (ProviderClient::Gitlab(client), remote))
+                    .map_err(|err| err.to_string())
+            } else {
+                // A self-hosted instance signs in with a pasted
+                // token: no refresh grant, the stored token rides as-is.
+                let Some(auth) = gitlab_auth::load_for_host(&remote.host) else {
+                    return Err(format!(
+                        "no GitLab sign-in is stored for {} — sign in from Settings → Git providers",
+                        remote.host
+                    ));
+                };
+                GitlabClient::with_base_url(auth.access_token, &remote.api_base())
+                    .map(|client| (ProviderClient::Gitlab(client), remote))
+                    .map_err(|err| err.to_string())
+            }
         }
         ProviderKind::Gitea => {
             let Some(auth) = gitea_auth::load_for_host(&remote.host) else {
                 return Err(format!(
-                    "no Gitea sign-in is stored for {} — sign in from Settings → Gitea",
+                    "no Gitea sign-in is stored for {} — sign in from Settings → Git providers",
                     remote.host
                 ));
             };
@@ -1198,6 +1236,7 @@ async fn current_github_auth(auth_file: Option<&std::path::Path>) -> Result<Gith
                     .map(|secs| now + i64::try_from(secs).unwrap_or(i64::MAX)),
                 login: auth.login.take(),
                 avatar_url: auth.avatar_url.take(),
+                base_url: None,
             };
             github_auth::store_at(auth_file, &auth);
             Ok(auth)
@@ -1242,6 +1281,7 @@ async fn current_gitlab_auth(
                     .map(|secs| now + i64::try_from(secs).unwrap_or(i64::MAX)),
                 login: auth.login.take(),
                 avatar_url: auth.avatar_url.take(),
+                base_url: None,
             };
             gitlab_auth::store_at(auth_file, &auth);
             Ok(auth)
@@ -1293,17 +1333,38 @@ async fn fetch_current_user(auth: AuthPaths) -> Result<ProviderUser, String> {
         }
         return Ok(user);
     }
-    // Gitea: whichever instance stands a sign-in, the first that
-    // names its account answers.
-    for stored in gitea_auth::load_all() {
-        if let Ok(client) =
-            GiteaClient::with_base_url(stored.access_token.clone(), &stored.base_url)
-            && let Ok(user) = ProviderClient::Gitea(client).current_user().await
+    // Custom instances (and Gitea's public one): whichever stands a
+    // sign-in, the first that names its account answers.
+    for instance in git_providers::all_instances() {
+        if git_providers::is_preconfigured(&instance)
+            && matches!(instance.kind, ProviderKind::Github | ProviderKind::Gitlab)
+        {
+            // The device-flow defaults were answered above.
+            continue;
+        }
+        let user = match instance.kind {
+            ProviderKind::Github => github_auth::load_for_host(&instance.host)
+                .and_then(|auth| {
+                    github::GithubClient::with_api_base(auth.access_token, &instance.api_base())
+                        .ok()
+                })
+                .map(ProviderClient::Github),
+            ProviderKind::Gitlab => gitlab_auth::load_for_host(&instance.host)
+                .and_then(|auth| {
+                    GitlabClient::with_base_url(auth.access_token, &instance.api_base()).ok()
+                })
+                .map(ProviderClient::Gitlab),
+            ProviderKind::Gitea => gitea_auth::load_for_host(&instance.host)
+                .and_then(|auth| GiteaClient::with_base_url(auth.access_token, &auth.base_url).ok())
+                .map(ProviderClient::Gitea),
+        };
+        if let Some(client) = user
+            && let Ok(user) = client.current_user().await
         {
             return Ok(user);
         }
     }
-    Err("no sign-in is stored — sign in from Settings → GitHub, Settings → GitLab, or Settings → Gitea".to_owned())
+    Err("no sign-in is stored — sign in from Settings → Git providers".to_owned())
 }
 
 /// The review publish's body: run [`publish_to_provider`] on the
@@ -1464,6 +1525,7 @@ mod tests {
                 expires_at: Some(github_auth::unix_now() - 10),
                 login: None,
                 avatar_url: None,
+                base_url: None,
             },
         );
         let outcome = runtime().block_on(fetch_pull_requests(true, dir.path(), paths(&dir)));
@@ -1488,6 +1550,7 @@ mod tests {
                 expires_at: Some(gitlab_auth::unix_now() - 10),
                 login: None,
                 avatar_url: None,
+                base_url: None,
             },
         );
         let outcome = runtime().block_on(fetch_pull_requests(true, dir.path(), paths(&dir)));
@@ -1523,6 +1586,7 @@ mod tests {
                 expires_at: None,
                 login: Some("octocat".to_owned()),
                 avatar_url: None,
+                base_url: None,
             },
         );
         let current = runtime()
@@ -1621,6 +1685,7 @@ mod tests {
                 expires_at: Some(github_auth::unix_now() - 10),
                 login: None,
                 avatar_url: None,
+                base_url: None,
             },
         );
         let err = runtime()

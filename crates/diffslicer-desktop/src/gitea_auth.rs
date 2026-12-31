@@ -1,27 +1,20 @@
-//! The Gitea sign-in: a personal access token per instance, and
-//! the token store. Gitea has no OAuth device flow diffslicer can
-//! ride, so the user pastes a token the instance issued (Settings →
-//! Gitea); the token is validated against `GET /user` before it
-//! stands, then kept in its own file under the config directory —
-//! one per instance host, beside the GitHub and GitLab token files,
-//! never in the config file.
+//! The Gitea sign-in's token store: a personal access token per
+//! instance, kept in its own file under the config directory — one
+//! per instance host, beside the GitHub and GitLab token files,
+//! never in the config file. Gitea has no OAuth device flow
+//! diffslicer can ride, so the user pastes a token the instance
+//! issued (Settings → Git providers); the sign-in driver that
+//! validates it lives in [`crate::git_providers`].
 //!
 //! The store shape mirrors [`crate::github_auth`]'s: atomic writes,
 //! owner-only permissions on unix, a corrupt file reads as no
 //! sign-in. A sign-in's `base_url` names the instance's API root
-//! (`https://{host}/api/v1`); the worker collects every stored
-//! instance to classify remotes on hosts that are not `gitea.com`.
+//! (`https://{host}/api/v1`).
 
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
 
-use diffslicer_core::{
-    DiffslicerResult,
-    gitea::GiteaClient,
-    provider::{Provider as _, ProviderKind},
-};
-use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Serialize as _;
 
@@ -128,45 +121,6 @@ pub fn load_at(path: Option<&Path>) -> Option<GiteaAuth> {
     serde_json::from_str::<GiteaAuth>(&raw).ok()
 }
 
-/// Every stored Gitea sign-in, in directory order — the worker's
-/// instance list for classifying remotes. Unreadable or corrupt
-/// files stand out silently.
-#[must_use]
-pub fn load_all() -> Vec<GiteaAuth> {
-    let Some(dir) = config_dir() else {
-        return Vec::new();
-    };
-    load_all_at(&dir)
-}
-
-/// [`load_all`] under `dir` — the testable form.
-fn load_all_at(dir: &Path) -> Vec<GiteaAuth> {
-    let Ok(entries) = fs::read_dir(dir) else {
-        return Vec::new();
-    };
-    entries
-        .flatten()
-        .map(|entry| entry.path())
-        .filter(|path| {
-            path.file_name()
-                .and_then(|name| name.to_str())
-                .is_some_and(|name| {
-                    name.starts_with(TOKEN_FILE_PREFIX)
-                        && name.to_ascii_lowercase().ends_with(".json")
-                })
-        })
-        .filter_map(|path| load_at(Some(&path)))
-        .collect()
-}
-
-/// The API roots of every stored Gitea sign-in — the instance list
-/// [`diffslicer_core::provider::parse_remote_with_gitea_instances`]
-/// classifies self-hosted remotes against.
-#[must_use]
-pub fn instance_base_urls() -> Vec<String> {
-    load_all().into_iter().map(|auth| auth.base_url).collect()
-}
-
 /// Store `auth` over whatever stood for its instance. Best effort
 /// by contract: a failure is logged, never raised.
 pub fn store(auth: &GiteaAuth) {
@@ -252,72 +206,6 @@ pub fn clear_at(path: Option<&Path>) {
     }
 }
 
-/// Start a sign-in attempt for `base_url` with `token`: the token
-/// is validated on its own thread (the UI thread never blocks on
-/// it), stored when it names an account, and the answer rides the
-/// returned channel.
-#[must_use]
-pub fn start_sign_in(base_url: String, token: SecretString) -> UnboundedReceiver<GiteaSignIn> {
-    let (tx, rx) = mpsc::unbounded();
-    std::thread::Builder::new()
-        .name("diffslicer-gitea-signin".to_owned())
-        .spawn(move || run_sign_in(&tx, &base_url, token))
-        .expect("the Gitea sign-in thread spawns");
-    rx
-}
-
-/// One sign-in attempt's answer.
-pub type GiteaSignIn = Result<GiteaAuth, String>;
-
-fn run_sign_in(tx: &UnboundedSender<GiteaSignIn>, base_url: &str, token: SecretString) {
-    let Some(runtime) = sign_in_runtime() else {
-        let _ = tx.unbounded_send(Err("the Gitea sign-in cannot start its runtime".to_owned()));
-        return;
-    };
-    let event = match runtime.block_on(validate_sign_in(base_url, token)) {
-        Ok(auth) => {
-            store(&auth);
-            Ok(auth)
-        }
-        Err(err) => Err(err.to_string()),
-    };
-    let _ = tx.unbounded_send(event);
-}
-
-/// Validate `token` against `base_url`: the account it names is
-/// the sign-in's face. A token that cannot name its account is no
-/// sign-in at all — the paste failed, the instance is wrong, or
-/// the token lacks `read:user`.
-async fn validate_sign_in(base_url: &str, token: SecretString) -> DiffslicerResult<GiteaAuth> {
-    let client = GiteaClient::with_base_url(token.clone(), base_url)?;
-    if client.kind() != ProviderKind::Gitea {
-        return Err(diffslicer_core::DiffslicerError::Provider(
-            "the Gitea client speaks for Gitea only".to_owned(),
-        ));
-    }
-    let user = client.current_user().await?;
-    Ok(GiteaAuth {
-        access_token: token,
-        base_url: base_url.trim_end_matches('/').to_owned(),
-        login: (!user.login.trim().is_empty()).then_some(user.login.trim().to_owned()),
-        avatar_url: user.avatar_url.filter(|url| !url.trim().is_empty()),
-    })
-}
-
-/// A current-thread runtime for the sign-in thread.
-fn sign_in_runtime() -> Option<tokio::runtime::Runtime> {
-    match tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-    {
-        Ok(runtime) => Some(runtime),
-        Err(err) => {
-            tracing::error!("the Gitea sign-in cannot start its runtime: {err}");
-            None
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -349,11 +237,9 @@ mod tests {
         let loaded = load_at(Some(&path)).expect("the sign-in loads");
         assert_eq!(loaded.access_token.expose_secret(), "gitea_test");
         assert_eq!(loaded.login.as_deref(), Some("octo"));
-        // The instance scan finds exactly this one.
-        let all = load_all_at(dir.path());
-        assert_eq!(all.len(), 1);
+        // The host the sign-in names reads back through host_of.
         assert_eq!(
-            host_of(&all[0].base_url).as_deref(),
+            host_of(&loaded.base_url).as_deref(),
             Some("git.example.com:8443")
         );
     }

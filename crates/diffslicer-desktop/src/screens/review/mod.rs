@@ -372,15 +372,7 @@ impl ReviewScreen {
                 screen.on_watch_event(ev, cx);
             })
         });
-        let remote =
-            diffslicer_core::git::remote_url(&repo_root, diffslicer_core::git::GITHUB_REMOTE)
-                .as_deref()
-                .and_then(|url| {
-                    diffslicer_core::provider::parse_remote_with_gitea_instances(
-                        url,
-                        &crate::gitea_auth::instance_base_urls(),
-                    )
-                });
+        let remote = crate::git_providers::resolve(&repo_root);
         Self {
             weak,
             stack,

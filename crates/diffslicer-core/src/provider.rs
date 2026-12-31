@@ -20,19 +20,21 @@
 //! list holds only manual CI jobs. The trait is the whole contract —
 //! a provider that cannot do an operation says so in its error.
 //!
-//! Hosts: [`parse_remote`] recognizes `github.com`, `gitlab.com`, and
-//! `gitea.com`. Gitea is self-hosted by nature, so the desktop also
-//! names its instances — the hosts of the Gitea sign-ins it stores —
-//! and [`parse_remote_with_gitea_instances`] maps those too. GitHub
-//! Enterprise and self-hosted GitLab are deliberately not mapped yet
-//! — the single place to widen is [`classify_host`], which takes an
-//! instance's base URL from configuration instead of a hard-coded
-//! host name.
+//! Hosts: [`parse_remote`] recognizes the three preconfigured
+//! instances — `github.com`, `gitlab.com`, and `gitea.com`. The
+//! desktop additionally names custom instances (a GitHub Enterprise
+//! host, a self-hosted GitLab or Gitea) and
+//! [`parse_remote_with_instances`] maps those too: a remote classifies
+//! only against an instance the desktop knows, by host. Per-repository
+//! selection decides which instances a repository may use — the
+//! desktop's `git_providers` module owns that policy; this module owns
+//! the shapes it classifies against.
 
 use crate::{DiffslicerError, error::DiffslicerResult};
 
 /// Which forge a [`RepoRef`] names.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ProviderKind {
     /// GitHub — `github.com` for now, GitHub Enterprise later.
     Github,
@@ -84,6 +86,155 @@ impl ProviderKind {
     }
 }
 
+/// One forge instance diffslicer can serve: a provider kind on one
+/// host.
+///
+/// `github.com`, a GitHub Enterprise host, `gitlab.com`, a
+/// self-hosted GitLab, `gitea.com`, a self-hosted Gitea. The three
+/// public hosts are preconfigured ([`ProviderInstance::default_instances`]);
+/// every other instance is one the user names in Settings.
+///
+/// An instance's identity is its host: two instances never share one,
+/// and a remote classifies against exactly the instance whose host it
+/// names. The API base derives from the kind and host — GitHub
+/// Enterprise's `/api/v3`, every GitLab's `/api/v4`, every Gitea's
+/// `/api/v1` — so an instance carries no URL beyond the host itself.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ProviderInstance {
+    /// The instance's stable key — `github` / `gitlab` / `gitea` for
+    /// the preconfigured three, `custom-<host-slug>` for the rest.
+    /// Per-repository selection names an instance by this.
+    pub id: String,
+    pub kind: ProviderKind,
+    /// The display name — "GitHub", "GitHub Enterprise", … — as the
+    /// Settings list and the per-repo selector spell it.
+    pub name: String,
+    /// The web host, lowercased, port included when the instance
+    /// carries one (`git.example.com:8443`).
+    pub host: String,
+}
+
+impl ProviderInstance {
+    /// The three preconfigured instances, in Settings order. Their
+    /// hosts classify without any user configuration — the defaults
+    /// the per-repo auto-detection stands on (GitHub and GitLab;
+    /// Gitea's public instance needs an explicit selection, like any
+    /// other instance).
+    #[must_use]
+    pub fn default_instances() -> Vec<Self> {
+        vec![
+            Self {
+                id: "github".to_owned(),
+                kind: ProviderKind::Github,
+                name: "GitHub".to_owned(),
+                host: "github.com".to_owned(),
+            },
+            Self {
+                id: "gitlab".to_owned(),
+                kind: ProviderKind::Gitlab,
+                name: "GitLab".to_owned(),
+                host: "gitlab.com".to_owned(),
+            },
+            Self {
+                id: "gitea".to_owned(),
+                kind: ProviderKind::Gitea,
+                name: "Gitea".to_owned(),
+                host: "gitea.com".to_owned(),
+            },
+        ]
+    }
+
+    /// The preconfigured instance of `kind`, when one stands.
+    #[must_use]
+    pub fn default_for(kind: ProviderKind) -> Option<Self> {
+        Self::default_instances()
+            .into_iter()
+            .find(|i| i.kind == kind)
+    }
+
+    /// Whether `host` is this instance's host — case-insensitive, the
+    /// port included: a ported instance and its port-less twin are
+    /// different servers.
+    #[must_use]
+    pub fn matches_host(&self, host: &str) -> bool {
+        self.host.eq_ignore_ascii_case(host)
+    }
+
+    /// The web root: `https://{host}`.
+    #[must_use]
+    pub fn web_url(&self) -> String {
+        format!("https://{}", self.host)
+    }
+
+    /// The API root the kind's client talks to on this host.
+    #[must_use]
+    pub fn api_base(&self) -> String {
+        api_base_for(self.kind, &self.host)
+    }
+
+    /// A custom instance from a web URL — `https://git.example.com`
+    /// (a path, when one stands, is dropped: an instance is its host).
+    /// The `name` is the display name as the user gave it. An
+    /// `http(s)` URL with a host is the only shape that names one.
+    pub fn from_web_url(kind: ProviderKind, name: &str, url: &str) -> Result<Self, String> {
+        let url = url.trim();
+        let rest = url
+            .strip_prefix("https://")
+            .or_else(|| url.strip_prefix("http://"))
+            .ok_or_else(|| {
+                format!("the instance URL `{url}` needs an http:// or https:// scheme")
+            })?;
+        let host = rest.split('/').next().unwrap_or("");
+        let host = host.rsplit('@').next().unwrap_or("");
+        if host.is_empty() {
+            return Err(format!("the instance URL `{url}` names no host"));
+        }
+        let host = host.to_ascii_lowercase();
+        Ok(Self {
+            id: format!("custom-{}", host_slug(&host)),
+            kind,
+            name: if name.trim().is_empty() {
+                format!("{} ({host})", kind.as_str())
+            } else {
+                name.trim().to_owned()
+            },
+            host,
+        })
+    }
+}
+
+/// The API root for `kind` on `host`: the public instance's canonical
+/// root, or the self-hosted shape behind it — GitHub Enterprise's
+/// `/api/v3`, any GitLab's `/api/v4`, any Gitea's `/api/v1`.
+#[must_use]
+pub fn api_base_for(kind: ProviderKind, host: &str) -> String {
+    match kind {
+        ProviderKind::Github if host.eq_ignore_ascii_case("github.com") => {
+            "https://api.github.com".to_owned()
+        }
+        ProviderKind::Github => format!("https://{host}/api/v3"),
+        ProviderKind::Gitlab => format!("https://{host}/api/v4"),
+        ProviderKind::Gitea => format!("https://{host}/api/v1"),
+    }
+}
+
+/// The host as an ID slug: lowercased, every run of non-alphanumerics
+/// folded to one `-`.
+fn host_slug(host: &str) -> String {
+    let mut slug = String::new();
+    let mut last_dash = false;
+    for c in host.chars() {
+        if c.is_ascii_alphanumeric() {
+            slug.push(c.to_ascii_lowercase());
+            last_dash = false;
+        } else if !last_dash && !slug.is_empty() {
+            slug.push('-');
+            last_dash = true;
+        }
+    }
+    slug.trim_end_matches('-').to_owned()
+}
+
 /// A repository on a forge: the provider, the host, and the path.
 ///
 /// The path is `owner/name` for GitHub and Gitea, the full namespace
@@ -92,6 +243,11 @@ impl ProviderKind {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RepoRef {
     pub kind: ProviderKind,
+    /// The instance that classified the remote — [`ProviderInstance`]'s
+    /// `id`. The credential a client rides is chosen by this, not by
+    /// the kind alone: GitHub Enterprise and `github.com` are different
+    /// sign-ins.
+    pub instance_id: String,
     /// The remote's host, as the URL spelled it (case preserved).
     pub host: String,
     /// The repository's path on the host, `.git` stripped, no leading
@@ -116,23 +272,6 @@ impl RepoRef {
     }
 }
 
-/// Which provider a host belongs to, `None` for a host diffslicer does not
-/// serve — the one place host recognition lives. Enterprise and
-/// self-hosted instances join here when they land: the host check
-/// becomes instance configuration (a base URL the user names), not
-/// another hard-coded name.
-const fn classify_host(host: &str) -> Option<ProviderKind> {
-    if host.eq_ignore_ascii_case("github.com") {
-        Some(ProviderKind::Github)
-    } else if host.eq_ignore_ascii_case("gitlab.com") {
-        Some(ProviderKind::Gitlab)
-    } else if host.eq_ignore_ascii_case("gitea.com") {
-        Some(ProviderKind::Gitea)
-    } else {
-        None
-    }
-}
-
 /// A git remote URL as a forge repository, `None` when the URL is no
 /// forge diffslicer serves: every shape a remote takes parses —
 ///
@@ -140,40 +279,40 @@ const fn classify_host(host: &str) -> Option<ProviderKind> {
 /// * `ssh://git@gitlab.com/group/sub/repo.git`,
 /// * `https://gitlab.com/group/repo[.git]`,
 ///
-/// with the host classified by [`classify_host`] and a trailing
-/// `.git` stripped. Anything else — another forge, an unconfigured
-/// enterprise or self-hosted instance, a malformed URL — answers
-/// `None`: the provider integration stays off for it, silently.
+/// with the host classified against the three preconfigured
+/// instances and a trailing `.git` stripped. Anything else — another
+/// forge, an unconfigured enterprise or self-hosted instance, a
+/// malformed URL — answers `None`: the provider integration stays
+/// off for it, silently.
 #[must_use]
 pub fn parse_remote(url: &str) -> Option<RepoRef> {
-    parse_remote_with_gitea_instances(url, &[])
+    parse_remote_with_instances(url, &ProviderInstance::default_instances())
 }
 
 impl RepoRef {
     /// The API base URL the adapter for this repository talks to:
-    /// the canonical public instance for GitHub and GitLab, and
-    /// `https://{host}/api/v1` for Gitea — a self-hosted instance's
-    /// API lives on its own host.
+    /// the kind's root on the remote's own host — the public
+    /// instance's canonical root, or a self-hosted instance's
+    /// `/api/v3` / `/api/v4` / `/api/v1` behind it.
     #[must_use]
     pub fn api_base(&self) -> String {
-        match self.kind {
-            ProviderKind::Github => "https://api.github.com".to_owned(),
-            ProviderKind::Gitlab => "https://gitlab.com/api/v4".to_owned(),
-            ProviderKind::Gitea => format!("https://{}/api/v1", self.host),
-        }
+        api_base_for(self.kind, &self.host)
     }
 }
 
-/// [`parse_remote`] plus the Gitea instances the caller has a stored
-/// sign-in for.
+/// A git remote URL as a forge repository against exactly
+/// `instances`.
 ///
-/// A host in `gitea_instances` (a bare host, or a base URL whose host
-/// is taken) classifies as Gitea even though it is not `gitea.com`.
-/// The desktop collects those hosts from its Gitea token stores; an
-/// instance with no sign-in stays unserved, like any other
-/// unconfigured host.
+/// The caller's whole known set, in priority order: a host
+/// classifies as the first instance naming it, and a host no
+/// instance names answers `None`. The caller decides which
+/// instances a repository may use (the preconfigured three, the
+/// auto-detected GitHub/GitLab pair, or one named instance);
+/// this function classifies and nothing more. An instance with
+/// no credential stays unserved at the caller's sign-in check,
+/// like any other host without one.
 #[must_use]
-pub fn parse_remote_with_gitea_instances(url: &str, gitea_instances: &[String]) -> Option<RepoRef> {
+pub fn parse_remote_with_instances(url: &str, instances: &[ProviderInstance]) -> Option<RepoRef> {
     let url = url.trim();
     if url.is_empty() {
         return None;
@@ -190,15 +329,10 @@ pub fn parse_remote_with_gitea_instances(url: &str, gitea_instances: &[String]) 
         let (host, path) = url.split_once(':')?;
         (host.rsplit('@').next()?, path)
     };
-    let kind = classify_host(host).or_else(|| {
-        gitea_instances
-            .iter()
-            .any(|instance| {
-                instance_host(instance)
-                    .is_some_and(|known| known.eq_ignore_ascii_case(strip_port(host)))
-            })
-            .then_some(ProviderKind::Gitea)
-    })?;
+    let instance = instances
+        .iter()
+        .find(|instance| instance.matches_host(host))?;
+    let kind = instance.kind;
     let path = path.trim_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     if path
@@ -216,6 +350,7 @@ pub fn parse_remote_with_gitea_instances(url: &str, gitea_instances: &[String]) 
     }
     Some(RepoRef {
         kind,
+        instance_id: instance.id.clone(),
         host: host.to_owned(),
         path: path.to_owned(),
     })
@@ -230,37 +365,6 @@ fn split_host_path(rest: &str) -> Option<(&str, &str)> {
         return None;
     }
     Some((host, path))
-}
-
-/// The host an instance entry names: a bare host as itself, a base
-/// URL (`https://git.example.com:8443/api/v1`) by its host. The
-/// comparison is case-insensitive, the way DNS names are.
-fn instance_host(instance: &str) -> Option<String> {
-    let host = instance
-        .trim()
-        .strip_prefix("http://")
-        .or_else(|| instance.trim().strip_prefix("https://"))
-        .unwrap_or_else(|| instance.trim())
-        .split('/')
-        .next()?
-        .rsplit('@')
-        .next()?;
-    let host = strip_port(host);
-    if host.is_empty() {
-        None
-    } else {
-        Some(host.to_ascii_lowercase())
-    }
-}
-
-/// The host without a `:port` suffix — scheme URLs carry one, scp
-/// forms never do. IPv6 literals are out of scope: no forge remote
-/// in the wild spells one that way.
-fn strip_port(host: &str) -> &str {
-    match host.rsplit_once(':') {
-        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => host,
-        _ => host,
-    }
 }
 
 /// One open pull request, as the review flow and the picker read it.
@@ -1273,17 +1377,95 @@ mod tests {
         assert_eq!(repo.api_base(), "https://gitea.com/api/v1");
         // Gitea repositories are exactly two segments.
         assert_eq!(parse_remote("https://gitea.com/owner/repo/sub"), None);
-        // A self-hosted instance needs its sign-in's host named.
+        // A self-hosted instance needs its host named as an instance.
         assert_eq!(parse_remote("https://git.example.com/owner/repo"), None);
-        let instances = ["https://git.example.com:8443/api/v1".to_owned()];
-        let repo = parse_remote_with_gitea_instances(
+        let instances = vec![
+            ProviderInstance::from_web_url(
+                ProviderKind::Gitea,
+                "Self-hosted",
+                "https://git.example.com:8443",
+            )
+            .expect("the instance"),
+        ];
+        let repo = parse_remote_with_instances(
             "ssh://git@git.example.com:8443/owner/repo.git",
             &instances,
         )
         .expect("the configured instance");
         assert_eq!(repo.kind, ProviderKind::Gitea);
+        assert_eq!(repo.instance_id, instances[0].id);
         assert_eq!(repo.path, "owner/repo");
         assert_eq!(repo.api_base(), "https://git.example.com:8443/api/v1");
+        // The port is part of the instance: the port-less twin is unserved.
+        assert_eq!(
+            parse_remote_with_instances("ssh://git@git.example.com/owner/repo.git", &instances),
+            None
+        );
+    }
+
+    #[test]
+    fn parses_enterprise_and_self_hosted_instances() {
+        let instances = vec![
+            ProviderInstance::from_web_url(ProviderKind::Github, "EE", "https://gh.example.com")
+                .expect("the EE instance"),
+            ProviderInstance::from_web_url(
+                ProviderKind::Gitlab,
+                "GitLab",
+                "https://gl.example.com/",
+            )
+            .expect("the GitLab instance"),
+        ];
+        let ee = parse_remote_with_instances("git@gh.example.com:owner/repo.git", &instances)
+            .expect("the EE remote");
+        assert_eq!(ee.kind, ProviderKind::Github);
+        assert_eq!(ee.instance_id, "custom-gh-example-com");
+        // GitHub Enterprise's API rides /api/v3 on the host itself.
+        assert_eq!(ee.api_base(), "https://gh.example.com/api/v3");
+        let gl = parse_remote_with_instances("git@gl.example.com:group/sub/repo.git", &instances)
+            .expect("the self-hosted remote");
+        assert_eq!(gl.kind, ProviderKind::Gitlab);
+        assert_eq!(gl.path, "group/sub/repo");
+        assert_eq!(gl.api_base(), "https://gl.example.com/api/v4");
+        // The preconfigured hosts classify only when the caller
+        // stands them: the list above names two custom instances
+        // alone, so github.com stays unserved here.
+        assert_eq!(
+            parse_remote_with_instances("git@github.com:owner/repo.git", &instances),
+            None
+        );
+        let mut all = instances.clone();
+        all.extend(ProviderInstance::default_instances());
+        assert_eq!(
+            parse_remote_with_instances("git@github.com:owner/repo.git", &all)
+                .unwrap()
+                .instance_id,
+            "github"
+        );
+        // Unnamed hosts stay unserved.
+        assert_eq!(
+            parse_remote_with_instances("git@other.example.com:owner/repo.git", &instances),
+            None
+        );
+    }
+
+    #[test]
+    fn instances_come_from_web_urls_and_api_bases_derive() {
+        let defaults = ProviderInstance::default_instances();
+        assert_eq!(defaults.len(), 3);
+        assert_eq!(defaults[0].id, "github");
+        assert_eq!(defaults[0].api_base(), "https://api.github.com");
+        assert_eq!(defaults[1].api_base(), "https://gitlab.com/api/v4");
+        assert_eq!(defaults[2].api_base(), "https://gitea.com/api/v1");
+        assert_eq!(
+            ProviderInstance::from_web_url(ProviderKind::Gitlab, "", "https://GL.Example.com")
+                .unwrap()
+                .name,
+            "GitLab (gl.example.com)"
+        );
+        assert!(
+            ProviderInstance::from_web_url(ProviderKind::Github, "x", "gh.example.com").is_err()
+        );
+        assert!(ProviderInstance::from_web_url(ProviderKind::Github, "x", "https://").is_err());
     }
 
     #[test]

@@ -1781,15 +1781,7 @@ fn fetch_pull_head(
     number: u64,
     head_branch: &str,
 ) -> diffslicer_core::DiffslicerResult<String> {
-    let kind = git::remote_url(repo, git::GITHUB_REMOTE)
-        .as_deref()
-        .and_then(|url| {
-            diffslicer_core::provider::parse_remote_with_gitea_instances(
-                url,
-                &crate::gitea_auth::instance_base_urls(),
-            )
-        })
-        .map(|remote| remote.kind);
+    let kind = crate::git_providers::resolve(repo).map(|remote| remote.kind);
     match kind {
         Some(diffslicer_core::provider::ProviderKind::Github) | None => {
             git::fetch_pull_ref(repo, git::GITHUB_REMOTE, number)

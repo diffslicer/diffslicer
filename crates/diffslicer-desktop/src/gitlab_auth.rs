@@ -77,6 +77,14 @@ pub struct GitlabAuth {
     /// an avatar.
     #[serde(default)]
     pub avatar_url: Option<String>,
+    /// The API root this sign-in speaks to — `None` for the
+    /// preconfigured `gitlab.com` instance (the device flow's only
+    /// home); a self-hosted instance's root rides here, so a pasted
+    /// personal access token knows which API it belongs to.
+    /// `#[serde(default)]` stands stores written before the field
+    /// existed up as the default instance's.
+    #[serde(default)]
+    pub base_url: Option<String>,
 }
 
 /// One secret as its plaintext — the store file's shape; secrecy's
@@ -131,7 +139,78 @@ impl GitlabAuth {
                 .map(|user| user.login.trim().to_owned())
                 .filter(|login| !login.is_empty()),
             avatar_url: user.and_then(|user| user.avatar_url),
+            // The device flow signs in only to gitlab.com.
+            base_url: None,
         }
+    }
+}
+
+/// The file stem for `host`: lowercased, every non-alphanumeric
+/// character folded to `_`, so `gl.example.com:8443` and
+/// `gl_example_com_8443` can never collide with another host.
+#[cfg(not(test))]
+fn host_key(host: &str) -> String {
+    host.chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
+        .collect::<String>()
+        .to_ascii_lowercase()
+}
+
+/// The per-instance store file for `host` — `gitlab_token_<host>.json`
+/// beside the default instance's `gitlab_token.json`. `None` where no
+/// config directory stands (the test build stands none).
+#[must_use]
+#[cfg(not(test))]
+pub fn path_for_host(host: &str) -> Option<PathBuf> {
+    dirs::config_dir().map(|dir| {
+        dir.join("diffslicer")
+            .join(format!("gitlab_token_{}.json", host_key(host)))
+    })
+}
+
+/// The test build's stand-in: no store stands, so no sign-in is ever
+/// read — the note on the real path carries the why.
+#[must_use]
+#[cfg(test)]
+pub const fn path_for_host(_host: &str) -> Option<PathBuf> {
+    None
+}
+
+/// Whether `host` is the preconfigured instance's host.
+#[must_use]
+pub const fn is_default_host(host: &str) -> bool {
+    host.eq_ignore_ascii_case("gitlab.com")
+}
+
+/// The stored sign-in for `host` — the per-instance file, or the
+/// default instance's legacy file for `gitlab.com`. `None` when
+/// nothing readable stands.
+#[must_use]
+pub fn load_for_host(host: &str) -> Option<GitlabAuth> {
+    if is_default_host(host)
+        && let Some(auth) = load()
+    {
+        return Some(auth);
+    }
+    load_at(path_for_host(host).as_deref())
+}
+
+/// Store `auth` for `host` — the default instance's legacy file, or
+/// the per-instance one.
+pub fn store_for_host(host: &str, auth: &GitlabAuth) {
+    if is_default_host(host) {
+        store(auth);
+    } else {
+        store_at(path_for_host(host).as_deref(), auth);
+    }
+}
+
+/// Forget the stored sign-in for `host`.
+pub fn clear_for_host(host: &str) {
+    if is_default_host(host) {
+        clear();
+    } else {
+        clear_at(path_for_host(host).as_deref());
     }
 }
 
@@ -399,6 +478,7 @@ mod tests {
             expires_at: Some(1000),
             login: login.map(str::to_owned),
             avatar_url: None,
+            base_url: None,
         }
     }
 

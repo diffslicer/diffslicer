@@ -1,10 +1,13 @@
-//! The Settings screen: the LLM configuration form and the global UI
-//! settings. The screen owns the form's pending values — what the fields
-//! hold until Save writes them to the config file — and performs the
-//! saves. The persisted UI settings live on the root (every screen reads
-//! them); this screen is the surface that edits them. Only genuinely
-//! cross-screen effects travel to the root: the theme swap, the config
-//! reload + gate re-check, and the toasts.
+//! The Settings screen: the LLM configuration form, the git
+//! providers (the preconfigured GitHub/GitLab/Gitea sign-ins and the
+//! custom instances — GitHub Enterprise, self-hosted GitLab/Gitea —
+//! added with a token), and the global UI settings. The screen owns
+//! the form's pending values — what the fields hold until Save
+//! writes them to the config file — and performs the saves. The
+//! persisted UI settings live on the root (every screen reads them);
+//! this screen is the surface that edits them. Only genuinely
+//! cross-screen effects travel to the root: the theme swap, the
+//! config reload + gate re-check, and the toasts.
 
 use std::collections::HashMap;
 
@@ -34,10 +37,12 @@ use gpui_kit::{
 use rig::completion::Effort as Reasoning;
 use secrecy::{ExposeSecret as _, SecretString};
 
+use diffslicer_core::provider::{ProviderInstance, ProviderKind};
+
 use crate::{
     app::{DiffslicerApp, Toast},
     config::{self, LspServerDraft},
-    entity, gitea_auth, github_auth, gitlab_auth,
+    entity, git_providers, github_auth, gitlab_auth,
     settings::{DiffModePref, TestsFilter},
     ui,
     update::{self, CheckOutcome, InstallTarget, UpdateView},
@@ -422,6 +427,15 @@ enum DeviceAuthView {
     SignedIn { login: Option<String> },
 }
 
+/// One custom instance row on the Git providers page: the instance,
+/// and the signed-in account's login when a credential stands for
+/// it.
+#[derive(Clone)]
+struct CustomRow {
+    instance: ProviderInstance,
+    login: Option<String>,
+}
+
 pub struct SettingsScreen {
     /// Set by the root right after construction; the config save and the
     /// toasts travel through it.
@@ -447,15 +461,27 @@ pub struct SettingsScreen {
     github_auth: DeviceAuthView,
     /// The GitLab sign-in state, the same shape as GitHub's.
     gitlab_auth: DeviceAuthView,
-    /// The Gitea sign-ins that stand, one per instance host.
-    gitea_instances: Vec<gitea_auth::GiteaAuth>,
-    /// The instance URL of the Gitea sign-in form (a web root, e.g.
-    /// `https://git.example.com`).
-    gitea_instance_url: Entity<InputState>,
-    /// The token of the Gitea sign-in form, masked.
-    gitea_token: Entity<InputState>,
-    /// A Gitea validation is on its thread; the form stands down.
-    gitea_signing_in: bool,
+    /// The custom instances the user added, with each one's
+    /// signed-in login when a credential stands — the list the
+    /// Git providers page shows.
+    custom_rows: Vec<CustomRow>,
+    /// The forge kind the custom sign-in form adds.
+    custom_kind: ProviderKind,
+    /// The custom sign-in form's display name input.
+    custom_name: Entity<InputState>,
+    /// The custom sign-in form's instance URL input (a web root,
+    /// e.g. `https://gh.example.com`).
+    custom_url: Entity<InputState>,
+    /// The custom sign-in form's token input, masked.
+    custom_token: Entity<InputState>,
+    /// A custom sign-in validation is on its thread; the form
+    /// stands down.
+    custom_signing_in: bool,
+    /// The default Gitea instance's token input, masked.
+    gitea_default_token: Entity<InputState>,
+    /// A default-Gitea validation is on its thread; the form
+    /// stands down.
+    gitea_default_signing_in: bool,
     /// The update check's state the About page shows: idle until the
     /// page's button (or a failed install) drives it.
     update: UpdateView,
@@ -466,6 +492,18 @@ pub struct SettingsScreen {
 }
 
 impl SettingsScreen {
+    /// The custom instances and their signed-in logins, as the
+    /// Git providers page shows them.
+    fn snapshot_custom_rows() -> Vec<CustomRow> {
+        git_providers::load_custom()
+            .into_iter()
+            .map(|instance| {
+                let login = git_providers::credential_login(&instance);
+                CustomRow { instance, login }
+            })
+            .collect()
+    }
+
     pub fn new(
         config: &DiffslicerConfig,
         weak: Option<WeakEntity<DiffslicerApp>>,
@@ -493,9 +531,11 @@ impl SettingsScreen {
         let gitlab_auth = gitlab_auth::load().map_or(DeviceAuthView::SignedOut, |auth| {
             DeviceAuthView::SignedIn { login: auth.login }
         });
-        let gitea_instances = gitea_auth::load_all();
-        let gitea_instance_url = cx.new(|cx| InputState::new(window, cx));
-        let gitea_token = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let custom_rows = Self::snapshot_custom_rows();
+        let custom_name = cx.new(|cx| InputState::new(window, cx));
+        let custom_url = cx.new(|cx| InputState::new(window, cx));
+        let custom_token = cx.new(|cx| InputState::new(window, cx).masked(true));
+        let gitea_default_token = cx.new(|cx| InputState::new(window, cx).masked(true));
         // The effective list: the merge already folded the defaults in —
         // the editor shows exactly what the app would run with. Sorted by
         // name so the rows do not shuffle between opens (the map's
@@ -519,10 +559,14 @@ impl SettingsScreen {
             api_key,
             github_auth,
             gitlab_auth,
-            gitea_instances,
-            gitea_instance_url,
-            gitea_token,
-            gitea_signing_in: false,
+            custom_rows,
+            custom_kind: ProviderKind::Github,
+            custom_name,
+            custom_url,
+            custom_token,
+            custom_signing_in: false,
+            gitea_default_token,
+            gitea_default_signing_in: false,
             update: UpdateView::Idle,
             settings_state,
         }
@@ -774,42 +818,88 @@ impl SettingsScreen {
         .detach();
     }
 
-    /// The Gitea sign-in button: validate the pasted token against
-    /// the instance URL on its own thread. The API root rides the
-    /// URL as written when it already names one, and stands as
-    /// `https://{host}/api/v1` behind a web root otherwise.
-    pub fn start_gitea_sign_in(&mut self, cx: &mut Context<Self>) {
-        if self.gitea_signing_in {
+    /// The default Gitea instance's sign-in button: validate the
+    /// pasted token against `gitea.com` on its own thread.
+    pub fn start_gitea_default_sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.gitea_default_signing_in {
             return;
         }
-        let instance = self.gitea_instance_url.read(cx).value().to_string();
-        let token = self.gitea_token.read(cx).value().to_string();
-        let instance = instance.trim().trim_end_matches('/');
-        if instance.is_empty() || token.trim().is_empty() {
+        let token = self.gitea_default_token.read(cx).value().to_string();
+        if token.trim().is_empty() {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Error,
-                "enter the instance URL and a Gitea token first",
+                "enter a Gitea token first",
                 cx,
             );
             return;
         }
-        let base_url = if instance.ends_with("/api/v1") {
-            instance.to_owned()
-        } else {
-            format!("{instance}/api/v1")
+        let Some(instance) = ProviderInstance::default_for(ProviderKind::Gitea) else {
+            return;
         };
-        self.gitea_signing_in = true;
-        let events = gitea_auth::start_sign_in(base_url, SecretString::from(token));
-        Self::drain_gitea_sign_in(events, cx);
+        self.gitea_default_signing_in = true;
+        let events = git_providers::start_token_sign_in(instance, SecretString::from(token));
+        Self::drain_token_sign_in(events, false, cx);
         cx.notify();
     }
 
-    /// Drain a Gitea validation: a token that names its account
-    /// stands in the instances list and unlocks the pull-request
-    /// list; a refusal toasts and the form stands back up.
-    fn drain_gitea_sign_in(
-        mut events: futures::channel::mpsc::UnboundedReceiver<gitea_auth::GiteaSignIn>,
+    /// The custom instance form's button: name the instance from
+    /// the kind, display name, and URL, then validate the pasted
+    /// token against it. A host already known stays one instance —
+    /// the form refuses a duplicate rather than shadowing it.
+    pub fn start_custom_sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.custom_signing_in {
+            return;
+        }
+        let name = self.custom_name.read(cx).value().to_string();
+        let url = self.custom_url.read(cx).value().to_string();
+        let token = self.custom_token.read(cx).value().to_string();
+        if url.trim().is_empty() || token.trim().is_empty() {
+            crate::app::toast(
+                self.weak.as_ref(),
+                Toast::Error,
+                "enter the instance URL and a token first",
+                cx,
+            );
+            return;
+        }
+        let Ok(instance) = ProviderInstance::from_web_url(self.custom_kind, &name, &url) else {
+            crate::app::toast(
+                self.weak.as_ref(),
+                Toast::Error,
+                format!("`{}` is not an http(s) instance URL", url.trim()),
+                cx,
+            );
+            return;
+        };
+        if git_providers::all_instances()
+            .iter()
+            .any(|known| known.matches_host(&instance.host))
+        {
+            crate::app::toast(
+                self.weak.as_ref(),
+                Toast::Error,
+                format!("{} is already a git provider instance", instance.host),
+                cx,
+            );
+            return;
+        }
+        self.custom_signing_in = true;
+        let events = git_providers::start_token_sign_in(instance, SecretString::from(token));
+        Self::drain_token_sign_in(events, true, cx);
+        cx.notify();
+    }
+
+    /// Drain a token validation: a token that names its account
+    /// stands (a custom instance joins the registry) and unlocks
+    /// the pull-request list; a refusal toasts and the form stands
+    /// back up. `custom` marks the instance as one the user added,
+    /// not a preconfigured default.
+    fn drain_token_sign_in(
+        mut events: futures::channel::mpsc::UnboundedReceiver<
+            Result<git_providers::TokenSignIn, String>,
+        >,
+        custom: bool,
         cx: &Context<Self>,
     ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -818,17 +908,35 @@ impl SettingsScreen {
                     return;
                 };
                 screen.update(cx, |screen, cx| {
-                    screen.gitea_signing_in = false;
+                    if custom {
+                        screen.custom_signing_in = false;
+                    } else {
+                        screen.gitea_default_signing_in = false;
+                    }
                     match result {
-                        Ok(auth) => {
-                            let login = auth.login;
-                            screen.gitea_instances = gitea_auth::load_all();
+                        Ok(sign_in) => {
+                            if custom {
+                                let mut instances = git_providers::load_custom();
+                                if !instances
+                                    .iter()
+                                    .any(|known| known.id == sign_in.instance.id)
+                                {
+                                    instances.push(sign_in.instance.clone());
+                                    git_providers::save_custom(&instances);
+                                }
+                                screen.custom_rows = Self::snapshot_custom_rows();
+                            }
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Success,
-                                login.map_or_else(
-                                    || "signed in to Gitea".to_owned(),
-                                    |login| format!("signed in to Gitea as @{login}"),
+                                sign_in.login.map_or_else(
+                                    || format!("signed in to {}", sign_in.instance.name),
+                                    |login| {
+                                        format!(
+                                            "signed in to {} as @{}",
+                                            sign_in.instance.name, login
+                                        )
+                                    },
                                 ),
                                 cx,
                             );
@@ -847,15 +955,38 @@ impl SettingsScreen {
         .detach();
     }
 
-    /// Forget the Gitea sign-in for `host` — the instance's row
-    /// leaves the list until a token stands again.
-    pub fn sign_out_gitea(&mut self, host: &str, cx: &mut Context<Self>) {
-        gitea_auth::clear_for_host(host);
-        self.gitea_instances = gitea_auth::load_all();
+    /// Forget `instance`'s credential — the instance definition
+    /// stands; only the sign-in goes.
+    pub fn sign_out_instance(&mut self, instance: &ProviderInstance, cx: &mut Context<Self>) {
+        git_providers::clear_credential(instance);
+        self.custom_rows = Self::snapshot_custom_rows();
         crate::app::toast(
             self.weak.as_ref(),
             Toast::Info,
-            format!("the Gitea sign-in for {host} is forgotten"),
+            format!("the {} sign-in is forgotten", instance.name),
+            cx,
+        );
+        entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
+            root.refresh_project_pull_requests(cx);
+        });
+        cx.notify();
+    }
+
+    /// Remove a custom instance entirely: its credential goes with
+    /// it, and per-repo selections naming it resolve to nothing
+    /// until a new instance stands.
+    pub fn remove_custom_instance(&mut self, instance: &ProviderInstance, cx: &mut Context<Self>) {
+        git_providers::clear_credential(instance);
+        let instances: Vec<ProviderInstance> = git_providers::load_custom()
+            .into_iter()
+            .filter(|known| known.id != instance.id)
+            .collect();
+        git_providers::save_custom(&instances);
+        self.custom_rows = Self::snapshot_custom_rows();
+        crate::app::toast(
+            self.weak.as_ref(),
+            Toast::Info,
+            format!("the {} instance is removed", instance.name),
             cx,
         );
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
@@ -1114,9 +1245,7 @@ impl Render for SettingsScreen {
                                 gate_status,
                                 cx,
                             ),
-                            github_page(self.weak_self.as_ref(), cx),
-                            gitlab_page(self.weak_self.as_ref(), cx),
-                            gitea_page(self.weak_self.as_ref(), cx),
+                            git_providers_page(self.weak_self.as_ref(), cx),
                             language_servers_page(self.weak_self.as_ref(), cx),
                             ui_page(self.weak.as_ref(), cx),
                             about_page(self.weak_self.as_ref(), cx),
@@ -1394,54 +1523,38 @@ fn warmup_group(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingGroup 
     ])
 }
 
-/// The GitHub page: the sign-in's state and the button that drives it —
-/// signed out, the device flow's codes while they wait to be typed, or
-/// the stored sign-in. No credential is typed or kept in the config
-/// file: the flow issues it, the store keeps it.
-fn github_page(
-    weak_self: Option<&WeakEntity<SettingsScreen>>,
-    cx: &Context<SettingsScreen>,
-) -> SettingPage {
-    device_auth_page(Forge::Github, weak_self, cx)
-}
-
-/// The GitLab page: the same device-flow shape as GitHub's, against
-/// `gitlab.com` — the sign-in unlocks the merge-request list on
-/// GitLab repositories.
-fn gitlab_page(
-    weak_self: Option<&WeakEntity<SettingsScreen>>,
-    cx: &Context<SettingsScreen>,
-) -> SettingPage {
-    device_auth_page(Forge::Gitlab, weak_self, cx)
-}
-
-/// One device-flow forge's page: the sign-in's state and the button
-/// that drives it.
-fn device_auth_page(
-    forge: Forge,
+/// The Git providers page: the preconfigured instances (GitHub and
+/// GitLab by device flow, Gitea by pasted token) and the custom
+/// instances the user adds — a GitHub Enterprise, a self-hosted
+/// GitLab or Gitea — each signed in with a personal access token.
+/// No credential is typed or kept in the config file: the flows
+/// issue them, the per-instance token stores keep them.
+fn git_providers_page(
     weak_self: Option<&WeakEntity<SettingsScreen>>,
     cx: &Context<SettingsScreen>,
 ) -> SettingPage {
     let muted = cx.theme().muted_foreground;
-    SettingPage::new(forge.name())
+    SettingPage::new("Git providers")
         .icon(IconName::Github)
-        .description(format!(
-            "Sign in with {} to unlock the pull-request list on {} \
-             repositories. The sign-in runs through {}'s OAuth device flow.",
-            forge.name(),
-            forge.name(),
-            forge.name()
-        ))
-        .groups(vec![device_auth_group(forge, weak_self, muted)])
+        .description(
+            "Sign in to a git provider to unlock the pull-request list on \
+             its repositories. The preconfigured instances are ready to \
+             sign in to; add a custom instance for GitHub Enterprise, a \
+             self-hosted GitLab or Gitea. A repository uses a provider \
+             only when its per-repo setting names it (or auto-detects \
+             GitHub and GitLab) — see the project screen.",
+        )
+        .groups(vec![
+            device_auth_group(Forge::Github, weak_self, muted),
+            device_auth_group(Forge::Gitlab, weak_self, muted),
+            gitea_default_group(weak_self, muted),
+            custom_instances_group(weak_self, muted),
+            custom_sign_in_group(weak_self, cx),
+        ])
 }
 
-/// The account group: the sign-in's state and the controls that drive
-/// it — sign in while no sign-in stands, none while the device flow
-/// runs, sign out while one stands. While the codes wait to be typed,
-/// the verification URI and the user code stand on their own lines,
-/// each with a copy control: gpui's labels are no more selectable
-/// than this, so the buttons are how the reviewer carries the code to
-/// the browser.
+/// One device-flow forge's account group: the sign-in's state and
+/// the button that drives it.
 fn device_auth_group(
     forge: Forge,
     weak_self: Option<&WeakEntity<SettingsScreen>>,
@@ -1449,7 +1562,7 @@ fn device_auth_group(
 ) -> SettingGroup {
     let weak = weak_self.cloned();
     SettingGroup::new()
-        .title("Account")
+        .title(forge.name())
         .item(SettingItem::render(move |_options, _window, cx| {
             // Snapshot the state once per frame — the element builds
             // from owned data, so the handlers can be 'static.
@@ -1530,114 +1643,67 @@ fn device_auth_group(
                 .gap_1()
                 .child(div().text_sm().text_color(muted).child(format!(
                     "The sign-in runs through {}'s OAuth device flow: diffslicer asks \
-                 {} for a code, the browser opens the verification page, and \
-                 the poll lands an access token — kept in its own file under the \
-                 config directory, never in the config file itself.",
+                     {} for a code, the browser opens the verification page, and \
+                     the poll lands an access token — kept in its own file under the \
+                     config directory, never in the config file itself.",
                     forge.name(),
                     forge.name()
                 )))
         })
 }
 
-/// The Gitea page: the instances that stand a sign-in, and the form
-/// that adds one. Gitea has no device flow, so the reviewer pastes a
-/// token the instance issued; it is validated against the instance
-/// before it stands.
-fn gitea_page(
-    weak_self: Option<&WeakEntity<SettingsScreen>>,
-    cx: &Context<SettingsScreen>,
-) -> SettingPage {
-    let muted = cx.theme().muted_foreground;
-    SettingPage::new("Gitea")
-        .icon(IconName::Github)
-        .description(
-            "Sign in to a Gitea instance to unlock the pull-request list on \
-             its repositories — gitea.com or a self-hosted one. Paste a \
-             personal access token the instance issued.",
-        )
-        .groups(vec![
-            gitea_instances_group(weak_self, muted),
-            gitea_sign_in_group(weak_self, cx),
-        ])
-}
-
-fn gitea_instances_group(
+/// The preconfigured Gitea instance's group: the sign-in's state
+/// and a token form. Gitea has no device flow diffslicer can ride,
+/// so the reviewer pastes a token the instance issued; it is
+/// validated against `gitea.com` before it stands.
+fn gitea_default_group(
     weak_self: Option<&WeakEntity<SettingsScreen>>,
     muted: gpui_kit::Hsla,
 ) -> SettingGroup {
     let weak = weak_self.cloned();
     SettingGroup::new()
-        .title("Instances")
+        .title("Gitea (gitea.com)")
         .item(SettingItem::render(move |_options, _window, cx| {
-            let instances = entity::read_weak(weak.as_ref(), cx, |screen| {
-                screen
-                    .gitea_instances
-                    .iter()
-                    .map(|auth| {
-                        (
-                            gitea_auth::host_of(&auth.base_url).unwrap_or_default(),
-                            auth.base_url.clone(),
-                            auth.login.clone(),
-                        )
-                    })
-                    .collect::<Vec<_>>()
-            })
-            .unwrap_or_default();
-            if instances.is_empty() {
-                return v_flex()
-                    .child(
-                        div()
-                            .text_sm()
-                            .text_color(muted)
-                            .child("No Gitea instance signed in"),
-                    )
-                    .into_any_element();
-            }
-            v_flex()
-                .gap_2()
-                .children(instances.into_iter().map(|(host, base_url, login)| {
-                    let status = login.map_or_else(
-                        || base_url.clone(),
-                        |login| format!("{base_url} — @{login}"),
-                    );
-                    status_line(
-                        status,
-                        Some(gitea_sign_out_button(host, weak.clone())),
-                        muted,
-                    )
-                }))
-                .into_any_element()
-        }))
-}
-
-fn gitea_sign_in_group(
-    weak_self: Option<&WeakEntity<SettingsScreen>>,
-    _cx: &Context<SettingsScreen>,
-) -> SettingGroup {
-    let weak = weak_self.cloned();
-    SettingGroup::new()
-        .title("Sign in")
-        .item(SettingItem::render(move |_options, _window, cx| {
-            let Some((url_input, token_input, signing_in)) =
-                entity::read_weak(weak.as_ref(), cx, |screen| {
-                    (
-                        screen.gitea_instance_url.clone(),
-                        screen.gitea_token.clone(),
-                        screen.gitea_signing_in,
-                    )
-                })
-            else {
+            let Some((token_input, signing_in)) = entity::read_weak(weak.as_ref(), cx, |screen| {
+                (
+                    screen.gitea_default_token.clone(),
+                    screen.gitea_default_signing_in,
+                )
+            }) else {
                 return v_flex().into_any_element();
             };
+            let login = ProviderInstance::default_for(ProviderKind::Gitea)
+                .and_then(|instance| git_providers::credential_login(&instance));
             let weak = weak.clone();
+            let signed_in = login.is_some();
+            let status = login.map_or_else(
+                || "Not signed in".to_owned(),
+                |login| format!("Signed in as @{login}"),
+            );
             v_flex()
                 .gap_2()
-                .child(div().text_sm().child("Instance URL"))
-                .child(Input::new(&url_input).w(rems(16.)))
+                .child(status_line(
+                    status,
+                    signed_in.then(|| {
+                        let weak = weak.clone();
+                        Button::new("sign-out-gitea-default")
+                            .label("Sign out")
+                            .on_click(move |_, _, cx| {
+                                entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                                    if let Some(instance) =
+                                        ProviderInstance::default_for(ProviderKind::Gitea)
+                                    {
+                                        screen.sign_out_instance(&instance, cx);
+                                    }
+                                });
+                            })
+                    }),
+                    muted,
+                ))
                 .child(div().text_sm().child("Token"))
                 .child(Input::new(&token_input).w(rems(16.)).mask_toggle())
                 .child(
-                    Button::new("sign-in-gitea")
+                    Button::new("sign-in-gitea-default")
                         .label(if signing_in {
                             "Validating…"
                         } else {
@@ -1646,12 +1712,182 @@ fn gitea_sign_in_group(
                         .disabled(signing_in)
                         .on_click(move |_, _, cx| {
                             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
-                                screen.start_gitea_sign_in(cx);
+                                screen.start_gitea_default_sign_in(cx);
                             });
                         }),
                 )
                 .into_any_element()
         }))
+}
+
+/// The custom instances group: every instance the user added, with
+/// its sign-in state and the controls that drive it — sign out
+/// keeps the instance, remove forgets both.
+fn custom_instances_group(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    muted: gpui_kit::Hsla,
+) -> SettingGroup {
+    let weak = weak_self.cloned();
+    SettingGroup::new()
+        .title("Custom instances")
+        .item(SettingItem::render(move |_options, _window, cx| {
+            let rows = entity::read_weak(weak.as_ref(), cx, |screen| screen.custom_rows.clone())
+                .unwrap_or_default();
+            if rows.is_empty() {
+                return v_flex()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child("No custom instances yet — add one below."),
+                    )
+                    .into_any_element();
+            }
+            v_flex()
+                .gap_2()
+                .children(rows.into_iter().map(|row| {
+                    let instance = row.instance.clone();
+                    let status = row.login.map_or_else(
+                        || format!("{} — not signed in", instance.web_url()),
+                        |login| format!("{} — @{login}", instance.web_url()),
+                    );
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .child(instance.name.clone()),
+                        )
+                        .child(status_line(
+                            status,
+                            Some(
+                                h_flex()
+                                    .gap_2()
+                                    .child(custom_sign_out_button(&instance, weak.clone()))
+                                    .child(custom_remove_button(&instance, weak.clone())),
+                            ),
+                            muted,
+                        ))
+                        .into_any_element()
+                }))
+                .into_any_element()
+        }))
+}
+
+/// The custom sign-in form: the forge kind, a display name, the
+/// instance's web URL, and a personal access token. The token is
+/// validated against the instance before it stands — a failed
+/// validation adds nothing.
+fn custom_sign_in_group(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    _cx: &Context<SettingsScreen>,
+) -> SettingGroup {
+    let weak = weak_self.cloned();
+    SettingGroup::new()
+        .title("Add an instance")
+        .item(SettingItem::render(move |_options, _window, cx| {
+            let Some((kind, name_input, url_input, token_input, signing_in)) =
+                entity::read_weak(weak.as_ref(), cx, |screen| {
+                    (
+                        screen.custom_kind,
+                        screen.custom_name.clone(),
+                        screen.custom_url.clone(),
+                        screen.custom_token.clone(),
+                        screen.custom_signing_in,
+                    )
+                })
+            else {
+                return v_flex().into_any_element();
+            };
+            let weak = weak.clone();
+            let kinds = [
+                (ProviderKind::Github, "GitHub"),
+                (ProviderKind::Gitlab, "GitLab"),
+                (ProviderKind::Gitea, "Gitea"),
+            ];
+            v_flex()
+                .gap_2()
+                .child(div().text_sm().child("Type"))
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .children(kinds.into_iter().map(|(candidate, label)| {
+                            let weak = weak.clone();
+                            Button::new(format!(
+                                "custom-kind-{}",
+                                candidate.as_str().to_ascii_lowercase()
+                            ))
+                            .label(label)
+                            .when(kind == candidate, Button::primary)
+                            .on_click(move |_, _, cx| {
+                                entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                                    screen.custom_kind = candidate;
+                                    cx.notify();
+                                });
+                            })
+                        })),
+                )
+                .child(div().text_sm().child("Display name"))
+                .child(Input::new(&name_input).w(rems(16.)))
+                .child(div().text_sm().child("Instance URL"))
+                .child(Input::new(&url_input).w(rems(16.)))
+                .child(div().text_sm().child("Personal access token"))
+                .child(Input::new(&token_input).w(rems(16.)).mask_toggle())
+                .child(
+                    Button::new("sign-in-custom-instance")
+                        .label(if signing_in {
+                            "Validating…"
+                        } else {
+                            "Add & sign in"
+                        })
+                        .disabled(signing_in)
+                        .on_click(move |_, _, cx| {
+                            entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                                screen.start_custom_sign_in(cx);
+                            });
+                        }),
+                )
+                .into_any_element()
+        }))
+        .footer(move |_window, _cx| {
+            v_flex().gap_1().child(div().text_sm().child(
+                "GitHub Enterprise rides https://{host}/api/v3, a self-hosted GitLab \
+                     https://{host}/api/v4, and Gitea https://{host}/api/v1. A repository \
+                     uses the new instance only once its per-repo setting names it.",
+            ))
+        })
+}
+
+/// The sign-out button for one custom instance: forgets its
+/// credential, keeps the instance definition.
+fn custom_sign_out_button(
+    instance: &ProviderInstance,
+    weak: Option<WeakEntity<SettingsScreen>>,
+) -> Button {
+    let instance = instance.clone();
+    Button::new(format!("sign-out-custom-{}", instance.id))
+        .label("Sign out")
+        .on_click(move |_, _, cx| {
+            entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                screen.sign_out_instance(&instance, cx);
+            });
+        })
+}
+
+/// The remove button for one custom instance: forgets the
+/// credential and the instance definition.
+fn custom_remove_button(
+    instance: &ProviderInstance,
+    weak: Option<WeakEntity<SettingsScreen>>,
+) -> Button {
+    let instance = instance.clone();
+    Button::new(format!("remove-custom-{}", instance.id))
+        .label("Remove")
+        .on_click(move |_, _, cx| {
+            entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                screen.remove_custom_instance(&instance, cx);
+            });
+        })
 }
 
 /// A row's standing shape: the status text and, when one stands, the
@@ -1678,17 +1914,6 @@ fn sign_out_button(forge: Forge, weak: Option<WeakEntity<SettingsScreen>>) -> Bu
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                 screen.sign_out_forge(forge, cx);
-            });
-        })
-}
-
-/// The Gitea sign-out button for one instance.
-fn gitea_sign_out_button(host: String, weak: Option<WeakEntity<SettingsScreen>>) -> Button {
-    Button::new(format!("sign-out-gitea-{host}"))
-        .label("Sign out")
-        .on_click(move |_, _, cx| {
-            entity::with_weak(weak.as_ref(), cx, |screen, cx| {
-                screen.sign_out_gitea(&host, cx);
             });
         })
 }

@@ -79,9 +79,12 @@ pub use crate::provider::{
     WorkflowJobStep, diff_pull_requests, review_counters, review_verdict, thread_resolution_index,
 };
 
-/// The API the client talks to: GitHub's REST API, versioned through
-/// the request header rather than the URL path.
-const API_BASE: &str = "https://api.github.com";
+/// The API the client talks to for `github.com`.
+///
+/// GitHub's REST API, versioned through the request header rather
+/// than the URL path. A GitHub Enterprise instance's root rides the
+/// client's own `api_base` instead — `https://{host}/api/v3`.
+pub const DEFAULT_API_BASE: &str = "https://api.github.com";
 /// The accept every API call carries: the API's own JSON spelling.
 const API_ACCEPT: &str = "application/vnd.github+json";
 /// What a rejected bearer token says: the stored sign-in is dead —
@@ -336,12 +339,14 @@ fn user_agent() -> String {
 /// diffslicer's user agent and the API's JSON accept — octocrab's own
 /// default user agent stands replaced by the former. A client that
 /// cannot build is an environment failure, surfaced as one.
-fn api_client(token: SecretString) -> DiffslicerResult<Octocrab> {
+fn api_client(token: SecretString, api_base: &str) -> DiffslicerResult<Octocrab> {
     let http = http_client()?;
     Octocrab::builder()
         .personal_token(token)
         .add_header(reqwest::header::USER_AGENT, user_agent())
         .add_header(reqwest::header::ACCEPT, API_ACCEPT.to_owned())
+        .base_uri(api_base)
+        .map_err(|err| DiffslicerError::GitHub(format!("cannot build the GitHub client: {err}")))?
         .build_with_reqwest(http)
         .map_err(|err| DiffslicerError::GitHub(format!("cannot build the GitHub client: {err}")))
 }
@@ -740,19 +745,39 @@ pub struct GithubClient {
     /// The bearer token the raw calls carry — the same token the
     /// octocrab client was built with.
     token: SecretString,
+    /// The API root every call builds on: [`DEFAULT_API_BASE`] for
+    /// `github.com`, `https://{host}/api/v3` for a GitHub Enterprise
+    /// instance. Absolute URLs carry the host, so octocrab's base-URI
+    /// layer keeps them as built.
+    api_base: String,
 }
 
 impl GithubClient {
-    /// The client for `token` — the access token the device flow
-    /// issued (or [`refresh_access_token`] renewed). Both transports
-    /// are built from the one token: the octocrab client for the
-    /// API's JSON calls, the raw client for the text ones.
+    /// The client for `token` against `github.com` — the access token
+    /// the device flow issued (or [`refresh_access_token`] renewed).
+    /// Both transports are built from the one token: the octocrab
+    /// client for the API's JSON calls, the raw client for the text
+    /// ones.
     pub fn try_new(token: SecretString) -> DiffslicerResult<Self> {
+        Self::with_api_base(token, DEFAULT_API_BASE)
+    }
+
+    /// The client for `token` against `api_base` — the seam a GitHub
+    /// Enterprise instance uses: any GitHub REST API root, trailing
+    /// slash trimmed.
+    pub fn with_api_base(token: SecretString, api_base: &str) -> DiffslicerResult<Self> {
         Ok(Self {
             http: http_client()?,
-            octo: api_client(token.clone())?,
+            octo: api_client(token.clone(), api_base)?,
             token,
+            api_base: api_base.trim_end_matches('/').to_owned(),
         })
+    }
+
+    /// `path` on this client's API root — the absolute URL every
+    /// adapter call rides.
+    fn url(&self, path: &str) -> String {
+        format!("{}/{}", self.api_base, path.trim_start_matches('/'))
     }
 
     /// GET `url` with the bearer token and diffslicer's user agent, reading
@@ -882,11 +907,11 @@ impl GithubClient {
         &self,
         repo: &GithubRepo,
     ) -> DiffslicerResult<Vec<PullRequest>> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls?state=open&sort=created&direction=desc&per_page={PAGE_SIZE}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls?state=open&sort=created&direction=desc&per_page={PAGE_SIZE}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let pulls: Vec<ApiPullRequest> = self.get_json(&url, "is not a pull-request list").await?;
         Ok(pulls.iter().map(to_pull_request).collect())
     }
@@ -913,7 +938,7 @@ impl GithubClient {
         });
         let envelope: ApiDecisionEnvelope = self
             .octo
-            .post(&format!("{API_BASE}/graphql"), Some(&payload))
+            .post(&self.url("graphql"), Some(&payload))
             .await
             .map_err(|err| github_error(&err, "is not a decisions answer"))?;
         decisions_from_envelope(envelope)
@@ -926,11 +951,11 @@ impl GithubClient {
         repo: &GithubRepo,
         number: u64,
     ) -> DiffslicerResult<String> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls/{number}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls/{number}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let pull: ApiPullRequest = self.get_json(&url, "is not a pull request").await?;
         pull.head
             .and_then(|head| head.sha)
@@ -953,11 +978,11 @@ impl GithubClient {
         body: Option<&str>,
         comments: &[ReviewComment],
     ) -> DiffslicerResult<()> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls/{number}/reviews",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls/{number}/reviews",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let payload = review_payload(commit_id, event, body, comments);
         self.post_api_json(&url, &payload).await?;
         Ok(())
@@ -974,11 +999,11 @@ impl GithubClient {
         commit_id: &str,
         comment: &ReviewComment,
     ) -> DiffslicerResult<u64> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls/{number}/comments",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls/{number}/comments",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let payload = serde_json::json!({
             "body": comment.body,
             "commit_id": commit_id,
@@ -1005,11 +1030,11 @@ impl GithubClient {
         repo: &GithubRepo,
         comment_id: u64,
     ) -> DiffslicerResult<()> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls/comments/{comment_id}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls/comments/{comment_id}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         // The deletion answers no content — the raw response stands,
         // its status read by hand: the 404 of a comment GitHub has
         // already lost, any other failure through the error map.
@@ -1038,11 +1063,11 @@ impl GithubClient {
         comment_id: u64,
         body: &str,
     ) -> DiffslicerResult<()> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls/comments/{comment_id}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls/comments/{comment_id}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let payload = serde_json::json!({ "body": body });
         // The PATCH answers the edited comment itself — a JSON value
         // the caller has no use for; the status carries the whole
@@ -1067,11 +1092,11 @@ impl GithubClient {
         repo: &GithubRepo,
         comment_id: u64,
     ) -> DiffslicerResult<()> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/issues/comments/{comment_id}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/issues/comments/{comment_id}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         // The deletion answers no content — the raw response stands,
         // its status read by hand: the 404 of a comment GitHub has
         // already lost, any other failure through the error map.
@@ -1100,11 +1125,11 @@ impl GithubClient {
         comment_id: u64,
         body: &str,
     ) -> DiffslicerResult<()> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/issues/comments/{comment_id}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/issues/comments/{comment_id}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let payload = serde_json::json!({ "body": body });
         // The PATCH answers the edited comment itself — a JSON value
         // the caller has no use for; the status carries the whole
@@ -1135,7 +1160,7 @@ impl GithubClient {
         });
         let envelope: ApiMergeMethodEnvelope = self
             .octo
-            .post(&format!("{API_BASE}/graphql"), Some(&payload))
+            .post(&self.url("graphql"), Some(&payload))
             .await
             .map_err(|err| github_error(&err, "is not a merge-method answer"))?;
         merge_method_from_envelope(envelope)
@@ -1155,11 +1180,11 @@ impl GithubClient {
         number: u64,
         method: Option<MergeMethod>,
     ) -> DiffslicerResult<()> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls/{number}/merge",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls/{number}/merge",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         // The merge answers with the merge commit itself — a JSON value
         // the caller has no use for; the status carries the whole
         // story, and any complaint travels the error map. The method
@@ -1183,11 +1208,11 @@ impl GithubClient {
     /// will not close (already merged, or a reviewer without the
     /// repository's write access) refuses as the error map reads it.
     pub async fn close_pull_request(&self, repo: &GithubRepo, number: u64) -> DiffslicerResult<()> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls/{number}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls/{number}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let payload = serde_json::json!({ "state": "closed" });
         // The close answers with the updated request itself — a JSON
         // value the caller has no use for; the status carries the whole
@@ -1211,11 +1236,11 @@ impl GithubClient {
         let mut listed = Vec::new();
         let mut page = 1u32;
         loop {
-            let url = format!(
-                "{API_BASE}/repos/{}/{}/pulls/{number}/comments?per_page={PAGE_SIZE}&page={page}",
+            let url = self.url(&format!(
+                "/repos/{}/{}/pulls/{number}/comments?per_page={PAGE_SIZE}&page={page}",
                 urlencoding::encode(&repo.owner),
                 urlencoding::encode(&repo.name),
-            );
+            ));
             let page_listed: Vec<ListedReviewComment> =
                 self.get_json(&url, "is not a comment list").await?;
             let last = page_listed.len() < usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
@@ -1239,11 +1264,11 @@ impl GithubClient {
         repo: &GithubRepo,
         number: u64,
     ) -> DiffslicerResult<PullRequestDiscussion> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls/{number}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls/{number}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let details: ApiPullRequestDetails =
             self.get_json(&url, "is not a pull-request page").await?;
         let comments = self.list_conversation_comments(repo, number).await?;
@@ -1263,11 +1288,11 @@ impl GithubClient {
         let mut listed = Vec::new();
         let mut page = 1u32;
         loop {
-            let url = format!(
-                "{API_BASE}/repos/{}/{}/issues/{number}/comments?per_page={PAGE_SIZE}&page={page}",
+            let url = self.url(&format!(
+                "/repos/{}/{}/issues/{number}/comments?per_page={PAGE_SIZE}&page={page}",
                 urlencoding::encode(&repo.owner),
                 urlencoding::encode(&repo.name),
-            );
+            ));
             let page_listed: Vec<ApiIssueComment> =
                 self.get_json(&url, "is not a comment list").await?;
             let last = page_listed.len() < usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
@@ -1291,11 +1316,11 @@ impl GithubClient {
         number: u64,
         body: &str,
     ) -> DiffslicerResult<()> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/issues/{number}/comments",
+        let url = self.url(&format!(
+            "/repos/{}/{}/issues/{number}/comments",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let payload = serde_json::json!({ "body": body });
         self.post_api_json(&url, &payload).await?;
         Ok(())
@@ -1317,11 +1342,11 @@ impl GithubClient {
         let mut listed: Vec<PullRequestReview> = Vec::new();
         let mut page = 1u32;
         loop {
-            let url = format!(
-                "{API_BASE}/repos/{}/{}/pulls/{number}/reviews?per_page={PAGE_SIZE}&page={page}",
+            let url = self.url(&format!(
+                "/repos/{}/{}/pulls/{number}/reviews?per_page={PAGE_SIZE}&page={page}",
                 urlencoding::encode(&repo.owner),
                 urlencoding::encode(&repo.name),
-            );
+            ));
             let page_listed: Vec<ApiPullRequestReview> =
                 self.get_json(&url, "is not a review list").await?;
             let last = page_listed.len() < usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
@@ -1356,11 +1381,11 @@ impl GithubClient {
         let mut listed = Vec::new();
         let mut page = 1u32;
         loop {
-            let url = format!(
-                "{API_BASE}/repos/{}/{}/pulls/{number}/comments?per_page={PAGE_SIZE}&page={page}",
+            let url = self.url(&format!(
+                "/repos/{}/{}/pulls/{number}/comments?per_page={PAGE_SIZE}&page={page}",
                 urlencoding::encode(&repo.owner),
                 urlencoding::encode(&repo.name),
-            );
+            ));
             let page_listed: Vec<ApiReviewThreadComment> =
                 self.get_json(&url, "is not a review-comment list").await?;
             let last = page_listed.len() < usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
@@ -1403,7 +1428,7 @@ impl GithubClient {
             });
             let envelope: ApiThreadsEnvelope = self
                 .octo
-                .post(&format!("{API_BASE}/graphql"), Some(&payload))
+                .post(&self.url("graphql"), Some(&payload))
                 .await
                 .map_err(|err| github_error(&err, "is not a threads answer"))?;
             let page = threads_from_envelope(envelope)?;
@@ -1437,11 +1462,11 @@ impl GithubClient {
         let mut runs = Vec::new();
         let mut page = 1u32;
         loop {
-            let url = format!(
-                "{API_BASE}/repos/{}/{}/commits/{head_sha}/check-runs?filter=latest&per_page={PAGE_SIZE}&page={page}",
+            let url = self.url(&format!(
+                "/repos/{}/{}/commits/{head_sha}/check-runs?filter=latest&per_page={PAGE_SIZE}&page={page}",
                 urlencoding::encode(&repo.owner),
                 urlencoding::encode(&repo.name),
-            );
+            ));
             let page_runs: ApiCheckRuns = self.get_json(&url, "is not a check-run list").await?;
             let last =
                 page_runs.check_runs.len() < usize::try_from(PAGE_SIZE).unwrap_or(usize::MAX);
@@ -1467,12 +1492,12 @@ impl GithubClient {
         repo: &GithubRepo,
         head_sha: &str,
     ) -> DiffslicerResult<Vec<PendingWorkflowRun>> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/actions/runs?head_sha={}&per_page={PAGE_SIZE}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/actions/runs?head_sha={}&per_page={PAGE_SIZE}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
             urlencoding::encode(head_sha),
-        );
+        ));
         let page: ApiWorkflowRuns = self.get_json(&url, "is not a workflow-run list").await?;
         Ok(awaiting_approval(&page.workflow_runs))
     }
@@ -1488,11 +1513,11 @@ impl GithubClient {
         repo: &GithubRepo,
         run_id: u64,
     ) -> DiffslicerResult<()> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/actions/runs/{run_id}/approve",
+        let url = self.url(&format!(
+            "/repos/{}/{}/actions/runs/{run_id}/approve",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         // The approval answers no content — the raw response stands,
         // its status read by hand: the 201 of a run approved, any other
         // failure through the error map.
@@ -1525,11 +1550,11 @@ impl GithubClient {
         } else {
             "rerun"
         };
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/actions/runs/{run_id}/{endpoint}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/actions/runs/{run_id}/{endpoint}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         // The re-run answers no content — the raw response stands,
         // its status read by hand: the 201 of a re-run queued, any
         // other failure through the error map.
@@ -1565,11 +1590,11 @@ impl GithubClient {
             }
             suites_stood.push(check_suite_id);
             // The run behind the suite — the latest one carries it.
-            let url = format!(
-                "{API_BASE}/repos/{}/{}/actions/runs?check_suite_id={check_suite_id}&per_page={PAGE_SIZE}",
+            let url = self.url(&format!(
+                "/repos/{}/{}/actions/runs?check_suite_id={check_suite_id}&per_page={PAGE_SIZE}",
                 urlencoding::encode(&repo.owner),
                 urlencoding::encode(&repo.name),
-            );
+            ));
             let runs: ApiWorkflowRuns = self.get_json(&url, "is not a workflow-run list").await?;
             let run = runs.workflow_runs.first().ok_or_else(|| {
                 DiffslicerError::GitHub(format!(
@@ -1598,11 +1623,11 @@ impl GithubClient {
     ) -> DiffslicerResult<WorkflowJobLog> {
         // The direct ride: the job's ID stands on the check's own page.
         if let Some(job_id) = job_id_of(check.html_url.as_deref()) {
-            let url = format!(
-                "{API_BASE}/repos/{}/{}/actions/jobs/{job_id}",
+            let url = self.url(&format!(
+                "/repos/{}/{}/actions/jobs/{job_id}",
                 urlencoding::encode(&repo.owner),
                 urlencoding::encode(&repo.name),
-            );
+            ));
             let job: ApiWorkflowJob = self
                 .octo
                 .get(&url, None::<&()>)
@@ -1618,11 +1643,11 @@ impl GithubClient {
             )));
         };
         // The run behind the suite — the latest one carries it.
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/actions/runs?check_suite_id={check_suite_id}&per_page={PAGE_SIZE}",
+        let url = self.url(&format!(
+            "/repos/{}/{}/actions/runs?check_suite_id={check_suite_id}&per_page={PAGE_SIZE}",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let runs: ApiWorkflowRuns = self
             .octo
             .get(&url, None::<&()>)
@@ -1638,12 +1663,12 @@ impl GithubClient {
         let mut jobs: Vec<ApiWorkflowJob> = Vec::new();
         let mut page = 1u32;
         loop {
-            let url = format!(
-                "{API_BASE}/repos/{}/{}/actions/runs/{}/jobs?per_page={PAGE_SIZE}&page={page}",
+            let url = self.url(&format!(
+                "/repos/{}/{}/actions/runs/{}/jobs?per_page={PAGE_SIZE}&page={page}",
                 urlencoding::encode(&repo.owner),
                 urlencoding::encode(&repo.name),
                 run.id,
-            );
+            ));
             let page_jobs: ApiWorkflowJobs = self
                 .octo
                 .get(&url, None::<&()>)
@@ -1726,11 +1751,11 @@ impl GithubClient {
     /// about logs mid-run: a 404 (or any other refusal) answers as the
     /// error, and the caller stands it in the job's place.
     async fn fetch_job_log(&self, repo: &GithubRepo, job_id: u64) -> DiffslicerResult<String> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/actions/jobs/{job_id}/logs",
+        let url = self.url(&format!(
+            "/repos/{}/{}/actions/jobs/{job_id}/logs",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         self.fetch_text(&url).await
     }
 
@@ -1750,7 +1775,7 @@ impl GithubClient {
         let payload = resolve_thread_payload(thread_id, resolved);
         let envelope: ApiThreadsEnvelope = self
             .octo
-            .post(&format!("{API_BASE}/graphql"), Some(&payload))
+            .post(&self.url("graphql"), Some(&payload))
             .await
             .map_err(|err| github_error(&err, "is not a resolution answer"))?;
         // The mutation's success is the absence of a complaint: an
@@ -1776,11 +1801,11 @@ impl GithubClient {
         comment_id: u64,
         body: &str,
     ) -> DiffslicerResult<u64> {
-        let url = format!(
-            "{API_BASE}/repos/{}/{}/pulls/{number}/comments/{comment_id}/replies",
+        let url = self.url(&format!(
+            "/repos/{}/{}/pulls/{number}/comments/{comment_id}/replies",
             urlencoding::encode(&repo.owner),
             urlencoding::encode(&repo.name),
-        );
+        ));
         let payload = reply_payload(body);
         let answer = self.post_api_json(&url, &payload).await?;
         answer
@@ -2050,7 +2075,7 @@ impl crate::provider::Provider for GithubClient {
     }
 
     async fn current_user(&self) -> DiffslicerResult<GithubUser> {
-        fetch_user(&self.token).await
+        fetch_user_at(&self.token, &self.api_base).await
     }
 }
 
@@ -2371,9 +2396,18 @@ pub async fn refresh_access_token(
 /// Best-effort by contract: a token that cannot name its account is
 /// still a token.
 pub async fn fetch_user(token: &SecretString) -> DiffslicerResult<GithubUser> {
-    let octo = api_client(token.clone())?;
+    fetch_user_at(token, DEFAULT_API_BASE).await
+}
+
+/// [`fetch_user`] against `api_base` — the GitHub Enterprise seam: the
+/// `/user` read on the instance's own API root.
+pub async fn fetch_user_at(token: &SecretString, api_base: &str) -> DiffslicerResult<GithubUser> {
+    let octo = api_client(token.clone(), api_base)?;
     let user: ApiUser = octo
-        .get(&format!("{API_BASE}/user"), None::<&()>)
+        .get(
+            &format!("{}/user", api_base.trim_end_matches('/')),
+            None::<&()>,
+        )
         .await
         .map_err(|err| github_error(&err, "carries no account"))?;
     Ok(GithubUser {
