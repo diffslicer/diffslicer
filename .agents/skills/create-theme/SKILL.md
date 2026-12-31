@@ -10,9 +10,9 @@ A theme is three things, all generated from one palette source:
 1. A theme-set JSON in `crates/diffslicer-desktop/themes/` — every UI
    color and syntax-highlight token remapped onto the palette.
 2. Registration in `theme.rs` (`install_*`) plus a call from `main`.
-3. Two logo assets per theme — `icons/logo-{slug}.png` (topbar) and
-   `icons/logo-{slug}.gif` (loading animation) — recolored from the
-   same geometry. The OS app-icon pack (`diffslicer-*.png`, `.ico`,
+3. Two logo assets per theme — `icons/logos/logo-{slug}.png` (topbar) and
+   `icons/logos/logo-{slug}.gif` (loading animation) — recolored from the
+   same geometry. The OS app-icon pack (`icons/app/`: `diffslicer-*.png`, `.ico`,
    `hicolor/`) is **not** theme-aware: never generate per-theme
    copies of it.
 
@@ -105,14 +105,14 @@ Generate **only** the two displayed resources (see
 `/tmp/opencode/gen_theme_logos.py`, which holds the full table):
 
 ```sh
-rsvg-convert -w 472 recolored.svg -o icons/logo-{slug}.png
+rsvg-convert -w 472 recolored.svg -o icons/logos/logo-{slug}.png
 # animated: render 30 frames at 50 ms with the slice statically
 # offset along the SMIL keyframes (out 525 ms, hold 100 ms,
 # back 525 ms, rest), then encode with one global palette:
 ffmpeg -framerate 20 -i frame-%02d.png \
   -vf "palettegen=max_colors=256:stats_mode=single" -frames:v 1 palette.png
 ffmpeg -framerate 20 -i frame-%02d.png -i palette.png \
-  -filter_complex "[0:v][1:v]paletteuse" -loop 0 icons/logo-{slug}.gif
+  -filter_complex "[0:v][1:v]paletteuse" -loop 0 icons/logos/logo-{slug}.gif
 ```
 
 Slug = theme name lowercased with spaces as hyphens

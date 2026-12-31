@@ -19,8 +19,8 @@ arch=$3
 out_dir=$4
 
 here=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
-# icons/ sits at the crate root — two levels above packaging/macos/.
-icon_png="$here/../../icons/diffslicer-1024.png"
+# icons/app/ sits at the crate root — two levels above packaging/macos/.
+icon_png="$here/../../icons/app/diffslicer-1024.png"
 
 mkdir -p "$out_dir"
 app="$out_dir/diffslicer-desktop.app"

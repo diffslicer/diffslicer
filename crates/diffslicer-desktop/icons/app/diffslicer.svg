@@ -3,7 +3,7 @@
   diffslicer desktop app icon — source of truth.
 
   The mark is the designer's logo from images/logo.svg, centred on the
-  app's dark rounded tile. Rendered into the PNG set (icons/hicolor/…)
+  app's dark rounded tile. Rendered into the PNG set (app/hicolor/…)
   and diffslicer.ico by hand; the macOS job rebuilds icon.icns from
   icons/diffslicer-1024.png with sips+iconutil at bundle time.
   Edit images/logo.svg, then re-embed it here and re-render:

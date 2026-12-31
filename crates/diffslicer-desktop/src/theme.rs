@@ -44,7 +44,7 @@ pub fn install_gruvbox(cx: &mut gpui_kit::App) {
 
 /// The topbar logo asset for a theme: one raster per registered
 /// theme, recolored from the same geometry (see
-/// `logo-{slug}.png` in `icons/`). Unknown themes fall back to the
+/// `logo-{slug}.png` in `icons/logos/`). Unknown themes fall back to the
 /// base `logo.png` (the Gruvbox Light painting of `images/logo.svg`).
 pub fn logo_png_for(theme_name: &str) -> &'static str {
     match theme_name {

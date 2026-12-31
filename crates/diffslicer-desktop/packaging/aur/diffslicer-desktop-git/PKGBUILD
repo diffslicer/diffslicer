@@ -66,5 +66,5 @@ package() {
   install -Dm644 crates/diffslicer-desktop/packaging/linux/diffslicer.desktop \
     "$pkgdir/usr/share/applications/diffslicer.desktop"
   install -d "$pkgdir/usr/share/icons"
-  cp -a crates/diffslicer-desktop/icons/hicolor "$pkgdir/usr/share/icons/"
+  cp -a crates/diffslicer-desktop/icons/app/hicolor "$pkgdir/usr/share/icons/"
 }

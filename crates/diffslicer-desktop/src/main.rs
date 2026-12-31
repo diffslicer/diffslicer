@@ -83,7 +83,8 @@ gpui_kit::assets::icon_assets!(
 /// the app reaches for beyond it, and the topbar's logo.
 ///
 /// The logos are rasters of `images/logo.svg` rendered at 16× display
-/// size (`rsvg-convert -w 472 images/logo.svg -o icons/logo.png`);
+/// size (`rsvg-convert -w 472 images/logo.svg -o
+/// icons/logos/logo.png`);
 /// re-render them whenever the SVG changes. GPUI's `svg()` element
 /// paints only a monochrome alpha mask, so the coloured mark rides as
 /// a PNG through `img` instead. One static and one animated variant
@@ -125,28 +126,40 @@ const LOGO_ASSETS: &[&str] = &[
 impl AssetSource for AppAssets {
     fn load(&self, path: &str) -> gpui_kit::Result<Option<Cow<'static, [u8]>>> {
         let bytes: &[u8] = match path {
-            "logo.png" => include_bytes!("../icons/logo.png"),
-            "logo-animated.gif" => include_bytes!("../icons/logo-animated.gif"),
-            "logo-default-light.png" => include_bytes!("../icons/logo-default-light.png"),
-            "logo-default-light.gif" => include_bytes!("../icons/logo-default-light.gif"),
-            "logo-default-dark.png" => include_bytes!("../icons/logo-default-dark.png"),
-            "logo-default-dark.gif" => include_bytes!("../icons/logo-default-dark.gif"),
-            "logo-gruvbox-light.png" => include_bytes!("../icons/logo-gruvbox-light.png"),
-            "logo-gruvbox-light.gif" => include_bytes!("../icons/logo-gruvbox-light.gif"),
-            "logo-gruvbox-dark.png" => include_bytes!("../icons/logo-gruvbox-dark.png"),
-            "logo-gruvbox-dark.gif" => include_bytes!("../icons/logo-gruvbox-dark.gif"),
-            "logo-catppuccin-latte.png" => include_bytes!("../icons/logo-catppuccin-latte.png"),
-            "logo-catppuccin-latte.gif" => include_bytes!("../icons/logo-catppuccin-latte.gif"),
-            "logo-catppuccin-frappe.png" => include_bytes!("../icons/logo-catppuccin-frappe.png"),
-            "logo-catppuccin-frappe.gif" => include_bytes!("../icons/logo-catppuccin-frappe.gif"),
+            "logo.png" => include_bytes!("../icons/logos/logo.png"),
+            "logo-animated.gif" => include_bytes!("../icons/logos/logo-animated.gif"),
+            "logo-default-light.png" => include_bytes!("../icons/logos/logo-default-light.png"),
+            "logo-default-light.gif" => include_bytes!("../icons/logos/logo-default-light.gif"),
+            "logo-default-dark.png" => include_bytes!("../icons/logos/logo-default-dark.png"),
+            "logo-default-dark.gif" => include_bytes!("../icons/logos/logo-default-dark.gif"),
+            "logo-gruvbox-light.png" => include_bytes!("../icons/logos/logo-gruvbox-light.png"),
+            "logo-gruvbox-light.gif" => include_bytes!("../icons/logos/logo-gruvbox-light.gif"),
+            "logo-gruvbox-dark.png" => include_bytes!("../icons/logos/logo-gruvbox-dark.png"),
+            "logo-gruvbox-dark.gif" => include_bytes!("../icons/logos/logo-gruvbox-dark.gif"),
+            "logo-catppuccin-latte.png" => {
+                include_bytes!("../icons/logos/logo-catppuccin-latte.png")
+            }
+            "logo-catppuccin-latte.gif" => {
+                include_bytes!("../icons/logos/logo-catppuccin-latte.gif")
+            }
+            "logo-catppuccin-frappe.png" => {
+                include_bytes!("../icons/logos/logo-catppuccin-frappe.png")
+            }
+            "logo-catppuccin-frappe.gif" => {
+                include_bytes!("../icons/logos/logo-catppuccin-frappe.gif")
+            }
             "logo-catppuccin-macchiato.png" => {
-                include_bytes!("../icons/logo-catppuccin-macchiato.png")
+                include_bytes!("../icons/logos/logo-catppuccin-macchiato.png")
             }
             "logo-catppuccin-macchiato.gif" => {
-                include_bytes!("../icons/logo-catppuccin-macchiato.gif")
+                include_bytes!("../icons/logos/logo-catppuccin-macchiato.gif")
             }
-            "logo-catppuccin-mocha.png" => include_bytes!("../icons/logo-catppuccin-mocha.png"),
-            "logo-catppuccin-mocha.gif" => include_bytes!("../icons/logo-catppuccin-mocha.gif"),
+            "logo-catppuccin-mocha.png" => {
+                include_bytes!("../icons/logos/logo-catppuccin-mocha.png")
+            }
+            "logo-catppuccin-mocha.gif" => {
+                include_bytes!("../icons/logos/logo-catppuccin-mocha.gif")
+            }
             _ => {
                 return match gpui_kit::assets::Assets::get(path) {
                     Some(file) => Ok(Some(file.data)),
