@@ -91,6 +91,10 @@ tracing.workspace = true
 # would vanish.
 tracing-subscriber.workspace = true
 
+[features]
+# Headless UI driving for manual checks (`GPUI_KIT_DRIVER=stdin`).
+driver = ["gpui-kit/driver"]
+
 [dev-dependencies]
 # The headless test context behind #[gpui_kit::test]: gated behind the
 # test-support feature, enabled for test builds like the component's.
