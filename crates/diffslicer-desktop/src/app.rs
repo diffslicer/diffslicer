@@ -178,9 +178,9 @@ fn settings_group() -> (CommandGroup, Vec<PaletteCommand>) {
                 disabled: false,
             },
             PaletteEntry {
-                label: "GitHub",
+                label: "Git providers",
                 icon: IconName::Github,
-                keywords: &["sign in", "account", "auth"],
+                keywords: &["sign in", "account", "auth", "github", "gitlab", "gitea"],
                 command: PaletteCommand::SettingsPage(1),
                 disabled: false,
             },
@@ -2516,6 +2516,7 @@ mod tests {
             number: 12,
             title: "Add a thing".to_owned(),
             base: "main".to_owned(),
+            head: String::new(),
         }
     }
 
@@ -3495,8 +3496,8 @@ mod tests {
             cx.update(|_window, cx| app.read(cx).current_page::<RecentScreen>(cx).is_some());
         assert!(on_recent, "the projects-list entry lands on Recent");
 
-        // The Settings group's GitHub entry (row 2): Settings at the
-        // GitHub page (page 1).
+        // The Settings group's Git providers entry (row 2): Settings at the
+        // Git providers page (page 1).
         cx.update(|window, cx| {
             run_palette_command(&weak, &layout, &IndexPath::new(2).section(2), window, cx);
         });
@@ -3508,8 +3509,11 @@ mod tests {
                 app.settings.read(cx).selected_page_ix(cx),
             )
         });
-        assert!(on_settings, "the GitHub entry stands Settings up");
-        assert_eq!(page_ix, 1, "the GitHub entry selects the GitHub page");
+        assert!(on_settings, "the Git providers entry stands Settings up");
+        assert_eq!(
+            page_ix, 1,
+            "the Git providers entry selects the Git providers page"
+        );
     }
 
     /// The palette's project entries switch the open project's picker:

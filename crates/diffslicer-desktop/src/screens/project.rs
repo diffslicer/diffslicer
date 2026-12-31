@@ -25,6 +25,7 @@ use gpui_kit::{
         h_flex,
         input::{InputEvent, InputState},
         list::{List, ListDelegate, ListEvent, ListItem, ListState},
+        menu::{DropdownMenu as _, PopupMenuItem},
         tab::{Tab, TabBar},
         tag::Tag,
         theme::ColorName,
@@ -51,6 +52,7 @@ use crate::{
     watcher::{self, Watcher},
     worker::{self, Outcome, ProjectInfo, ReviewTarget, WorkerHandle},
 };
+use diffslicer_git_providers::git_providers::{self, RepoProviderSelection};
 
 /// The uncommitted row's label — and the text the search matches it
 /// against.
@@ -135,6 +137,53 @@ pub struct ProjectScreen {
     /// a superseded job's dropped reply would surface as a spurious
     /// "job lost" complaint.
     staging: bool,
+    /// The repository's git-provider selection — the header
+    /// dropdown's standing pick, persisted per repository.
+    provider_selection: RepoProviderSelection,
+}
+
+/// The signed-in account of the forge `repo`'s `origin` names —
+/// its login and avatar, or `(None, None)` when no sign-in stands
+/// for that forge (or the origin names no forge diffslicer serves).
+/// A forge without a parseable origin falls back to GitHub's
+/// sign-in, the historical reading for local-only reviews.
+fn forge_account(repo: &std::path::Path) -> (Option<String>, Option<String>) {
+    let remote = diffslicer_git_providers::git_providers::resolve(repo);
+    match remote
+        .as_ref()
+        .map(|remote| (remote.kind, remote.host.as_str()))
+    {
+        Some((diffslicer_core::provider::ProviderKind::Github, host)) => {
+            let auth = diffslicer_git_providers::github_auth::load_for_host(host);
+            (
+                auth.as_ref().and_then(|auth| auth.login.clone()),
+                auth.and_then(|auth| auth.avatar_url),
+            )
+        }
+        Some((diffslicer_core::provider::ProviderKind::Gitlab, host)) => {
+            let auth = diffslicer_git_providers::gitlab_auth::load_for_host(host);
+            (
+                auth.as_ref().and_then(|auth| auth.login.clone()),
+                auth.and_then(|auth| auth.avatar_url),
+            )
+        }
+        Some((diffslicer_core::provider::ProviderKind::Gitea, host)) => {
+            let auth = diffslicer_git_providers::gitea_auth::load_for_host(host);
+            (
+                auth.as_ref().and_then(|auth| auth.login.clone()),
+                auth.and_then(|auth| auth.avatar_url),
+            )
+        }
+        // No provider under the selection — the historical reading
+        // for local-only reviews: GitHub's sign-in.
+        _ => {
+            let auth = diffslicer_git_providers::github_auth::load();
+            (
+                auth.as_ref().and_then(|auth| auth.login.clone()),
+                auth.and_then(|auth| auth.avatar_url),
+            )
+        }
+    }
 }
 
 impl ProjectScreen {
@@ -197,6 +246,7 @@ impl ProjectScreen {
             watcher,
             generation: 0,
             staging: false,
+            provider_selection: git_providers::selection(&info.repo_root),
         }
     }
 
@@ -235,14 +285,17 @@ impl ProjectScreen {
             DiffModePref::Split | DiffModePref::Dynamic => DiffMode::Split,
         };
         // The reviewer behind the session's comments: the repository's
-        // git identity, plus the signed-in GitHub account's login and
-        // avatar — stamped on every comment the review writes.
-        let auth = crate::github_auth::load();
+        // git identity, plus the signed-in account's login and avatar
+        // of the forge the origin names — stamped on every comment
+        // the review writes. A forge without a parseable origin
+        // falls back to GitHub's sign-in, the historical reading for
+        // local-only reviews.
+        let (login, avatar_url) = forge_account(&self.repo_root);
         let reviewer = Reviewer {
             name: self.info.identity.name.clone(),
             email: self.info.identity.email.clone(),
-            login: auth.as_ref().and_then(|auth| auth.login.clone()),
-            avatar_url: auth.as_ref().and_then(|auth| auth.avatar_url.clone()),
+            login,
+            avatar_url,
         };
         let review = cx.new(|cx| {
             ReviewScreen::new(
@@ -540,6 +593,20 @@ impl ProjectScreen {
         &self.repo_root
     }
 
+    /// Set the repository's git-provider selection: persist it, then
+    /// re-fetch the pull requests under it — a Disabled pick clears
+    /// the tab, a named instance fetches with its credential.
+    pub fn set_provider_selection(
+        &mut self,
+        selection: RepoProviderSelection,
+        cx: &mut Context<Self>,
+    ) {
+        git_providers::set_selection(&self.repo_root, selection.clone());
+        self.provider_selection = selection;
+        self.fetch_pull_requests(cx);
+        cx.notify();
+    }
+
     /// Stand the picker's rows up on a fresh pull-request list — the
     /// root's PR watcher's forward. The rows swap only when what they
     /// show moved: a list differing only in the head SHA or the
@@ -823,6 +890,48 @@ impl ProjectScreen {
         .into_any_element()
     }
 
+    /// The git-provider dropdown: Auto-detect, Disabled, and every
+    /// known instance. The button carries the standing pick; a
+    /// choice persists per repository and re-fetches the pull
+    /// requests under it.
+    fn provider_dropdown(&self, _cx: &gpui_kit::App) -> gpui_kit::AnyElement {
+        let weak = self.weak_self.clone();
+        let current = self.provider_selection.clone();
+        Button::new("project-provider-dropdown")
+            .debug_selector(|| "project-provider-dropdown".to_owned())
+            .ghost()
+            .small()
+            .label(format!("Git provider: {}", current.label()))
+            .child(Icon::new(IconName::ChevronDown).size_3())
+            .tooltip("Which git provider serves this repository")
+            .accessibility_label("Git provider")
+            .dropdown_menu(move |menu, _window, _cx| {
+                let mut menu = menu.item(provider_item(
+                    "Auto-detect".to_owned(),
+                    RepoProviderSelection::Auto,
+                    current == RepoProviderSelection::Auto,
+                    weak.clone(),
+                ));
+                menu = menu.item(provider_item(
+                    "Disabled".to_owned(),
+                    RepoProviderSelection::Disabled,
+                    current == RepoProviderSelection::Disabled,
+                    weak.clone(),
+                ));
+                for instance in git_providers::all_instances() {
+                    let selection = RepoProviderSelection::Instance(instance.id.clone());
+                    menu = menu.item(provider_item(
+                        instance.name,
+                        selection.clone(),
+                        current == selection,
+                        weak.clone(),
+                    ));
+                }
+                menu
+            })
+            .into_any_element()
+    }
+
     /// The pinned staged row: the picker's own row language — the label
     /// and its detail — standing above the tab bar. A click opens the
     /// staged review like any row; the selection highlight rides the
@@ -923,7 +1032,8 @@ impl Render for ProjectScreen {
                             .font_weight(FontWeight::MEDIUM)
                             .text_ellipsis()
                             .child(folder_name),
-                    ),
+                    )
+                    .child(self.provider_dropdown(cx)),
             )
             // The uncommitted-leftovers strip: files sit outside the
             // index — unstaged edits, deletions, untracked files —
@@ -956,7 +1066,24 @@ impl Render for ProjectScreen {
 // The picker delegate
 // ----------------------------------------------------------------------
 
-/// One branch-ish row's data: a local branch or a remote-tracking ref.
+/// One git-provider row: checked when it is the standing pick;
+/// clicking persists it for this repository.
+fn provider_item(
+    label: String,
+    selection: RepoProviderSelection,
+    checked: bool,
+    weak: Option<WeakEntity<ProjectScreen>>,
+) -> PopupMenuItem {
+    PopupMenuItem::new(label)
+        .checked(checked)
+        .on_click(move |_, _, cx| {
+            entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                screen.set_provider_selection(selection.clone(), cx);
+            });
+        })
+}
+
+// One branch-ish row's data: a local branch or a remote-tracking ref.
 struct BranchRow {
     name: String,
     current: bool,
@@ -1290,6 +1417,7 @@ impl PickerDelegate {
                     number: pr.number,
                     title: pr.title.clone(),
                     base: pr.base_ref.clone(),
+                    head: pr.head_ref.clone(),
                 }
             }),
         }
@@ -1408,6 +1536,7 @@ impl PickerDelegate {
             number: pr.number,
             title: pr.title.clone(),
             base: pr.base_ref.clone(),
+            head: pr.head_ref.clone(),
         };
 
         // The muted detail: the author, where the commits live — the
@@ -1981,6 +2110,7 @@ mod tests {
                 number: 12,
                 title: "Add a thing".to_owned(),
                 base: "main".to_owned(),
+                head: "feature".to_owned(),
             })
         );
         assert_eq!(
@@ -1989,6 +2119,7 @@ mod tests {
                 number: 7,
                 title: "Fix".to_owned(),
                 base: "main".to_owned(),
+                head: "feature".to_owned(),
             })
         );
     }

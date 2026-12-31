@@ -261,7 +261,7 @@ impl Checks {
         checks
             .iter()
             .all(|run| run.status.eq_ignore_ascii_case("completed"))
-            && !failed_or_cancelled_actions_checks(checks).is_empty()
+            && !rerunnable_checks(checks).is_empty()
     }
 }
 
@@ -511,16 +511,16 @@ impl ReviewScreen {
         if !self.checks.begin_rerun(failed_only) {
             return;
         }
-        // The scope: the failed or cancelled Actions checks' suites —
-        // the runs standing behind them are what GitHub re-runs.
-        let check_suite_ids: Vec<u64> = self
+        // The scope: the failed or cancelled CI checks — the runs
+        // standing behind them are what the forge re-runs.
+        let checks: Vec<CheckRun> = self
             .checks
             .runs()
             .into_iter()
-            .flat_map(failed_or_cancelled_actions_checks)
-            .filter_map(|run| run.check_suite_id)
+            .flat_map(rerunnable_checks)
+            .cloned()
             .collect();
-        if check_suite_ids.is_empty() {
+        if checks.is_empty() {
             // No failed or cancelled Actions check stands — the
             // controls never ride this road; stand down rather than
             // ask for nothing.
@@ -532,7 +532,7 @@ impl ReviewScreen {
         let (tx, rx) = futures::channel::oneshot::channel();
         if !self.worker.send(worker::Job::RerunWorkflowRuns {
             repo,
-            check_suite_ids,
+            checks,
             failed_only,
             reply: tx,
         }) {
@@ -690,18 +690,22 @@ fn spelled(value: &str, spellings: &[&str]) -> bool {
 // The re-run's scope
 // ----------------------------------------------------------------------
 
-/// The failed or cancelled Actions checks carrying a suite — the
-/// re-run's scope: GitHub re-runs workflow runs, and an Actions job
-/// stands behind every suite the Checks API carries one for. Settled
-/// successes, running checks, third-party failures, and suite-less
-/// rows all stand out — no run rides for them to re-run.
+/// The failed or cancelled CI checks — the re-run's scope: a forge
+/// re-runs the run standing behind a CI check, and every CI check
+/// carries its run (GitHub's check suite, GitLab's job). Settled
+/// successes, running checks, third-party failures, and CI rows
+/// without a run to re-run all stand out.
 #[must_use]
-pub(super) fn failed_or_cancelled_actions_checks(checks: &[CheckRun]) -> Vec<&CheckRun> {
+pub(super) fn rerunnable_checks(checks: &[CheckRun]) -> Vec<&CheckRun> {
     checks
         .iter()
         .filter(|run| {
-            run.app_slug.as_deref() == Some("github-actions")
-                && run.check_suite_id.is_some()
+            let is_ci = match run.app_slug.as_deref() {
+                Some("github-actions" | "gitea-actions") => run.check_suite_id.is_some(),
+                Some("gitlab-ci") => true,
+                _ => false,
+            };
+            is_ci
                 && matches!(
                     check_display(run),
                     CheckDisplay::Failed | CheckDisplay::Cancelled
@@ -997,12 +1001,23 @@ pub(super) enum CheckClick {
 /// status and the suite are already in the list, nothing else asked.
 #[must_use]
 pub(super) fn check_click(run: &CheckRun) -> CheckClick {
+    // A page without a scheme opens nowhere — a relative URL an
+    // adapter let through stands the row inert rather than erroring.
     let page = run
         .html_url
         .as_deref()
         .map(str::trim)
-        .filter(|url| !url.is_empty())
+        .filter(|url| !url.is_empty() && url.contains("://"))
         .map(str::to_owned);
+    if matches!(run.app_slug.as_deref(), Some("gitlab-ci" | "gitea-actions")) {
+        // The job's own ID anchors the log fetch: a completed job
+        // stands the sheet, a running one has no log yet.
+        return if run.status.eq_ignore_ascii_case("completed") {
+            CheckClick::Sheet
+        } else {
+            CheckClick::Inert
+        };
+    }
     if run.app_slug.as_deref() == Some("github-actions") {
         return match (
             run.status.eq_ignore_ascii_case("completed"),
@@ -1672,11 +1687,14 @@ mod tests {
         );
     }
 
-    /// The re-run's scope: the failed or cancelled Actions checks
-    /// carrying a suite — settled successes, running checks,
-    /// third-party failures, and suite-less rows all stand out.
+    /// The re-run's scope: the failed or cancelled CI checks —
+    /// settled successes, running checks, third-party failures,
+    /// and suite-less rows all stand out. GitLab jobs carry no
+    /// suite and stand in scope on their app slug alone.
     #[test]
-    fn the_re_run_scope_is_the_failed_or_cancelled_actions_checks_carrying_a_suite() {
+    fn the_re_run_scope_is_the_failed_or_cancelled_ci_checks() {
+        let mut gitlab_job = run(7, "build", "completed", Some("failure"));
+        gitlab_job.app_slug = Some("gitlab-ci".to_owned());
         let checks = vec![
             actions_run(1, "build", "completed", Some("success"), Some(10)),
             actions_run(2, "test", "completed", Some("failure"), Some(10)),
@@ -1684,13 +1702,14 @@ mod tests {
             run(4, "codecov", "completed", Some("failure")),
             actions_run(5, "flakey", "in_progress", None, Some(10)),
             actions_run(6, "deploy", "completed", Some("cancelled"), Some(11)),
+            gitlab_job,
         ];
-        let scope = failed_or_cancelled_actions_checks(&checks);
+        let scope = rerunnable_checks(&checks);
         let ids: Vec<u64> = scope.iter().map(|run| run.id).collect();
         assert_eq!(
             ids,
-            vec![2, 6],
-            "only the failed or cancelled Actions checks with a suite stand in scope"
+            vec![2, 6, 7],
+            "only the failed or cancelled CI checks with a run stand in scope"
         );
     }
 
@@ -2003,11 +2022,16 @@ mod tests {
         // A check with no app at all routes by its page alone.
         let bare = run(3, "mystery", "completed", Some("success"));
         assert_eq!(check_click(&bare), CheckClick::Inert);
-        let mut bare_with_page = bare;
+        let mut bare_with_page = bare.clone();
         bare_with_page.html_url = Some("https://example.com/check".to_owned());
         assert_eq!(
             check_click(&bare_with_page),
             CheckClick::Url("https://example.com/check".to_owned())
         );
+        // A scheme-less page (a relative target_url an adapter let
+        // through) stands inert, never an unopenable URL.
+        let mut relative = bare;
+        relative.html_url = Some("/owner/repo/actions/runs/9".to_owned());
+        assert_eq!(check_click(&relative), CheckClick::Inert);
     }
 }

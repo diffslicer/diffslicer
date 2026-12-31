@@ -17,7 +17,6 @@ mod comments;
 mod config;
 mod dispatch;
 mod entity;
-mod github_auth;
 mod highlight;
 mod hover_card;
 mod http_client;

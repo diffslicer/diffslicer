@@ -1,12 +1,15 @@
-//! The Settings screen: the LLM configuration form and the global UI
-//! settings. The screen owns the form's pending values — what the fields
-//! hold until Save writes them to the config file — and performs the
-//! saves. The persisted UI settings live on the root (every screen reads
-//! them); this screen is the surface that edits them. Only genuinely
-//! cross-screen effects travel to the root: the theme swap, the config
-//! reload + gate re-check, and the toasts.
+//! The Settings screen: the LLM configuration form, the git
+//! providers (the preconfigured GitHub/GitLab/Gitea sign-ins and the
+//! custom instances — GitHub Enterprise, self-hosted GitLab/Gitea —
+//! added with a token), and the global UI settings. The screen owns
+//! the form's pending values — what the fields hold until Save
+//! writes them to the config file — and performs the saves. The
+//! persisted UI settings live on the root (every screen reads them);
+//! this screen is the surface that edits them. Only genuinely
+//! cross-screen effects travel to the root: the theme swap, the
+//! config reload + gate re-check, and the toasts.
 
-use std::collections::HashMap;
+use std::{cell::Cell, collections::HashMap, rc::Rc};
 
 use diffslicer_core::config::{
     APIConfig, BackendConfig, ClaudeCodeConfig, CodexConfig, ContextMode, DiffslicerConfig,
@@ -14,12 +17,15 @@ use diffslicer_core::config::{
 };
 use futures::{StreamExt as _, channel::oneshot};
 use gpui_kit::{
-    AppContext as _, Context, Entity, IntoElement, Render, SharedString, WeakEntity, Window,
+    Anchor, AppContext as _, Context, Entity, Focusable as _, IntoElement, Render, SharedString,
+    WeakEntity, Window,
     component::{
-        ActiveTheme as _, IconName, Sizable as _,
+        ActiveTheme as _, Disableable as _, Icon, IconName, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
+        dialog::{DialogButtonProps, DialogFooter, DialogId},
         h_flex,
         input::{Input, InputEvent, InputState},
+        menu::{DropdownMenu as _, PopupMenuItem},
         setting::{
             NumberFieldOptions, SelectIndex, SettingField, SettingGroup, SettingItem, SettingPage,
             Settings, SettingsState,
@@ -29,15 +35,18 @@ use gpui_kit::{
     },
     div,
     prelude::*,
-    rems,
+    px, rems,
 };
 use rig::completion::Effort as Reasoning;
 use secrecy::{ExposeSecret as _, SecretString};
 
+use diffslicer_core::provider::{ProviderInstance, ProviderKind};
+use diffslicer_git_providers::{git_providers, github_auth, gitlab_auth};
+
 use crate::{
     app::{DiffslicerApp, Toast},
     config::{self, LspServerDraft},
-    entity, github_auth,
+    entity,
     settings::{DiffModePref, TestsFilter},
     ui,
     update::{self, CheckOutcome, InstallTarget, UpdateView},
@@ -372,13 +381,41 @@ impl ServerDraft {
     }
 }
 
-/// The GitHub sign-in state the page shows: signed out, a device flow
-/// mid-flight (the codes waiting to be typed), or signed in — carrying
-/// the login the account goes by. No credential is typed anywhere:
-/// the flow issues it and the store keeps it. The page snapshots the
-/// state per frame, so it clones.
+/// The device-flow forges the sign-in pages drive: GitHub and GitLab
+/// both sign in by device code; Gitea takes a pasted token instead.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Forge {
+    Github,
+    Gitlab,
+}
+
+impl Forge {
+    const fn name(self) -> &'static str {
+        match self {
+            Self::Github => "GitHub",
+            Self::Gitlab => "GitLab",
+        }
+    }
+}
+
+/// One device-flow attempt's answer, in the shape both forges share:
+/// the codes to type, then the ending — the login when it stands, or
+/// the reason there is none.
+enum SignInEvent {
+    Prompt {
+        user_code: String,
+        verification_uri: String,
+    },
+    Finished(Result<Option<String>, String>),
+}
+
+/// The device-flow sign-in state a page shows: signed out, a device
+/// flow mid-flight (the codes waiting to be typed), or signed in —
+/// carrying the login the account goes by. No credential is typed
+/// anywhere: the flow issues it and the store keeps it. The page
+/// snapshots the state per frame, so it clones.
 #[derive(Clone)]
-enum GithubAuthView {
+enum DeviceAuthView {
     /// No stored sign-in: the page offers the sign-in.
     SignedOut,
     /// The device-code request is on its way; the page waits for the
@@ -392,6 +429,32 @@ enum GithubAuthView {
     },
     /// A stored sign-in stands — the pull-request list reads with it.
     SignedIn { login: Option<String> },
+}
+
+/// One custom instance row on the Git providers page: the instance,
+/// and the signed-in account's login when a credential stands for
+/// it.
+#[derive(Clone)]
+struct CustomRow {
+    instance: ProviderInstance,
+    login: Option<String>,
+}
+
+/// The Add/Update-instance dialog's draft: the forge kind and the
+/// three inputs, created fresh for each opening so a cancelled or
+/// failed attempt leaves nothing behind. The dialog builder reads it
+/// through its handle on every rebuild; Submit snapshots its values
+/// into the screen's submit. `editing` names the instance being
+/// updated, when this opening is an edit rather than an add.
+struct AddInstanceForm {
+    editing: Option<ProviderInstance>,
+    kind: ProviderKind,
+    name: Entity<InputState>,
+    url: Entity<InputState>,
+    token: Entity<InputState>,
+    /// Wakes the form on every URL keystroke, so the token link
+    /// under the field appears and follows the URL as it is typed.
+    _url_subscription: Option<gpui::Subscription>,
 }
 
 pub struct SettingsScreen {
@@ -416,7 +479,21 @@ pub struct SettingsScreen {
     api_key: Entity<InputState>,
     /// The GitHub sign-in state the page shows: seeded from the store
     /// at construction, driven by the sign-in's events after.
-    github_auth: GithubAuthView,
+    github_auth: DeviceAuthView,
+    /// The GitLab sign-in state, the same shape as GitHub's.
+    gitlab_auth: DeviceAuthView,
+    /// The custom instances the user added, with each one's
+    /// signed-in login when a credential stands — the list the
+    /// Git providers page shows.
+    custom_rows: Vec<CustomRow>,
+    /// A custom-instance validation is on its thread; another
+    /// add stands down until it lands.
+    custom_signing_in: bool,
+    /// The default Gitea instance's token input, masked.
+    gitea_default_token: Entity<InputState>,
+    /// A default-Gitea validation is on its thread; the form
+    /// stands down.
+    gitea_default_signing_in: bool,
     /// The update check's state the About page shows: idle until the
     /// page's button (or a failed install) drives it.
     update: UpdateView,
@@ -427,6 +504,18 @@ pub struct SettingsScreen {
 }
 
 impl SettingsScreen {
+    /// The custom instances and their signed-in logins, as the
+    /// Git providers page shows them.
+    fn snapshot_custom_rows() -> Vec<CustomRow> {
+        git_providers::load_custom()
+            .into_iter()
+            .map(|instance| {
+                let login = git_providers::credential_login(&instance);
+                CustomRow { instance, login }
+            })
+            .collect()
+    }
+
     pub fn new(
         config: &DiffslicerConfig,
         weak: Option<WeakEntity<DiffslicerApp>>,
@@ -448,9 +537,14 @@ impl SettingsScreen {
         });
         // The GitHub sign-in stands (or does not) in its own store —
         // the config file holds no credential.
-        let github_auth = github_auth::load().map_or(GithubAuthView::SignedOut, |auth| {
-            GithubAuthView::SignedIn { login: auth.login }
+        let github_auth = github_auth::load().map_or(DeviceAuthView::SignedOut, |auth| {
+            DeviceAuthView::SignedIn { login: auth.login }
         });
+        let gitlab_auth = gitlab_auth::load().map_or(DeviceAuthView::SignedOut, |auth| {
+            DeviceAuthView::SignedIn { login: auth.login }
+        });
+        let custom_rows = Self::snapshot_custom_rows();
+        let gitea_default_token = cx.new(|cx| InputState::new(window, cx).masked(true));
         // The effective list: the merge already folded the defaults in —
         // the editor shows exactly what the app would run with. Sorted by
         // name so the rows do not shuffle between opens (the map's
@@ -473,6 +567,11 @@ impl SettingsScreen {
             servers,
             api_key,
             github_auth,
+            gitlab_auth,
+            custom_rows,
+            custom_signing_in: false,
+            gitea_default_token,
+            gitea_default_signing_in: false,
             update: UpdateView::Idle,
             settings_state,
         }
@@ -575,30 +674,75 @@ impl SettingsScreen {
         cx.notify();
     }
 
-    /// The sign-in button: start the device flow — the thread runs the
-    /// poll, its events drain into the page's state, and the root
-    /// re-fetches the open project's pull requests once the sign-in
-    /// stands. A sign-in already running speaks for itself.
-    pub fn start_github_sign_in(&mut self, cx: &mut Context<Self>) {
-        if !matches!(self.github_auth, GithubAuthView::SignedOut) {
+    /// The sign-in button for `forge`: start its device flow — the
+    /// thread runs the poll, its events drain into the page's state,
+    /// and the root re-fetches the open project's pull requests once
+    /// the sign-in stands. A sign-in already running speaks for itself.
+    pub fn start_forge_sign_in(&mut self, forge: Forge, cx: &mut Context<Self>) {
+        let view = match forge {
+            Forge::Github => &self.github_auth,
+            Forge::Gitlab => &self.gitlab_auth,
+        };
+        if !matches!(view, DeviceAuthView::SignedOut) {
             return;
         }
-        self.github_auth = GithubAuthView::Starting;
-        let events = github_auth::start_sign_in();
-        Self::drain_sign_in(events, cx);
+        match forge {
+            Forge::Github => self.github_auth = DeviceAuthView::Starting,
+            Forge::Gitlab => self.gitlab_auth = DeviceAuthView::Starting,
+        }
+        match forge {
+            Forge::Github => {
+                let events = github_auth::start_sign_in().map(|event| match event {
+                    github_auth::SignInEvent::Prompt {
+                        user_code,
+                        verification_uri,
+                    } => SignInEvent::Prompt {
+                        user_code,
+                        verification_uri,
+                    },
+                    github_auth::SignInEvent::Finished(result) => {
+                        SignInEvent::Finished(result.map(|auth| auth.login))
+                    }
+                });
+                Self::drain_sign_in(forge, events, cx);
+            }
+            Forge::Gitlab => {
+                let events = gitlab_auth::start_sign_in().map(|event| match event {
+                    gitlab_auth::SignInEvent::Prompt {
+                        user_code,
+                        verification_uri,
+                    } => SignInEvent::Prompt {
+                        user_code,
+                        verification_uri,
+                    },
+                    gitlab_auth::SignInEvent::Finished(result) => {
+                        SignInEvent::Finished(result.map(|auth| auth.login))
+                    }
+                });
+                Self::drain_sign_in(forge, events, cx);
+            }
+        }
         cx.notify();
     }
 
-    /// The sign-out button: forget the stored sign-in — the
-    /// pull-request list reads with no credential until the next
+    /// The sign-out button for `forge`: forget the stored sign-in —
+    /// the pull-request list reads with no credential until the next
     /// sign-in.
-    pub fn sign_out_github(&mut self, cx: &mut Context<Self>) {
-        github_auth::clear();
-        self.github_auth = GithubAuthView::SignedOut;
+    pub fn sign_out_forge(&mut self, forge: Forge, cx: &mut Context<Self>) {
+        match forge {
+            Forge::Github => {
+                github_auth::clear();
+                self.github_auth = DeviceAuthView::SignedOut;
+            }
+            Forge::Gitlab => {
+                gitlab_auth::clear();
+                self.gitlab_auth = DeviceAuthView::SignedOut;
+            }
+        }
         crate::app::toast(
             self.weak.as_ref(),
             Toast::Info,
-            "the GitHub sign-in is forgotten",
+            format!("the {} sign-in is forgotten", forge.name()),
             cx,
         );
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
@@ -610,9 +754,11 @@ impl SettingsScreen {
     /// Drain a sign-in attempt's events into the page's state: the
     /// prompt lands the user code on the screen, the ending carries the
     /// stored sign-in (or the reason there is none), and a sign-in
-    /// that stands lets the root refresh whatever it unlocks.
+    /// that stands lets the root refresh whatever it unlocks. GitHub
+    /// and GitLab spell their events alike, so one drain serves both.
     fn drain_sign_in(
-        mut events: futures::channel::mpsc::UnboundedReceiver<github_auth::SignInEvent>,
+        forge: Forge,
+        mut events: impl futures::stream::Stream<Item = SignInEvent> + Unpin + 'static,
         cx: &Context<Self>,
     ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -621,27 +767,36 @@ impl SettingsScreen {
                     break;
                 };
                 let live = screen.update(cx, |screen, cx| {
+                    let set_view = |screen: &mut Self, view: DeviceAuthView| match forge {
+                        Forge::Github => screen.github_auth = view,
+                        Forge::Gitlab => screen.gitlab_auth = view,
+                    };
                     match event {
-                        github_auth::SignInEvent::Prompt {
+                        SignInEvent::Prompt {
                             user_code,
                             verification_uri,
                         } => {
-                            screen.github_auth = GithubAuthView::Waiting {
-                                user_code,
-                                verification_uri,
-                            };
+                            set_view(
+                                screen,
+                                DeviceAuthView::Waiting {
+                                    user_code,
+                                    verification_uri,
+                                },
+                            );
                             cx.notify();
                         }
-                        github_auth::SignInEvent::Finished(result) => match result {
-                            Ok(auth) => {
-                                let login = auth.login.clone();
-                                screen.github_auth = GithubAuthView::SignedIn { login: auth.login };
+                        SignInEvent::Finished(result) => match result {
+                            Ok(login) => {
+                                let login_for_toast = login.clone();
+                                set_view(screen, DeviceAuthView::SignedIn { login });
                                 crate::app::toast(
                                     screen.weak.as_ref(),
                                     Toast::Success,
-                                    login.map_or_else(
-                                        || "signed in to GitHub".to_owned(),
-                                        |login| format!("signed in to GitHub as @{login}"),
+                                    login_for_toast.map_or_else(
+                                        || format!("signed in to {}", forge.name()),
+                                        |login| {
+                                            format!("signed in to {} as @{login}", forge.name())
+                                        },
                                     ),
                                     cx,
                                 );
@@ -653,7 +808,7 @@ impl SettingsScreen {
                                 });
                             }
                             Err(message) => {
-                                screen.github_auth = GithubAuthView::SignedOut;
+                                set_view(screen, DeviceAuthView::SignedOut);
                                 crate::app::toast(screen.weak.as_ref(), Toast::Error, message, cx);
                             }
                         },
@@ -666,6 +821,260 @@ impl SettingsScreen {
             }
         })
         .detach();
+    }
+
+    /// The default Gitea instance's sign-in button: validate the
+    /// pasted token against `gitea.com` on its own thread.
+    pub fn start_gitea_default_sign_in(&mut self, cx: &mut Context<Self>) {
+        if self.gitea_default_signing_in {
+            return;
+        }
+        let token = self.gitea_default_token.read(cx).value().to_string();
+        if token.trim().is_empty() {
+            crate::app::toast(
+                self.weak.as_ref(),
+                Toast::Error,
+                "enter a Gitea token first",
+                cx,
+            );
+            return;
+        }
+        let Some(instance) = ProviderInstance::default_for(ProviderKind::Gitea) else {
+            return;
+        };
+        self.gitea_default_signing_in = true;
+        let events = git_providers::start_token_sign_in(instance, SecretString::from(token));
+        Self::drain_token_sign_in(events, false, None, cx);
+        cx.notify();
+    }
+
+    /// The Add/Update-instance dialog's submit. Adds name the
+    /// instance from the kind, display name, and URL and validate
+    /// the pasted token against it; updates prefill from the
+    /// instance being edited — a blank token keeps the current
+    /// sign-in, but only while the kind and host stand unchanged,
+    /// and a token-bearing update re-validates against the new
+    /// target. A host another instance already knows stays one
+    /// instance — the submit refuses a duplicate rather than
+    /// shadowing it. Returns whether the submit was accepted, so
+    /// the dialog closes only on acceptance; a refusal toasts and
+    /// it stays.
+    pub fn submit_custom_instance(
+        &mut self,
+        editing: Option<ProviderInstance>,
+        kind: ProviderKind,
+        name: &str,
+        url: &str,
+        token: String,
+        cx: &mut Context<Self>,
+    ) -> bool {
+        if self.custom_signing_in {
+            return false;
+        }
+        let has_token = !token.trim().is_empty();
+        if url.trim().is_empty() || (editing.is_none() && !has_token) {
+            crate::app::toast(
+                self.weak.as_ref(),
+                Toast::Error,
+                "enter the instance URL and a token first",
+                cx,
+            );
+            return false;
+        }
+        let Ok(mut instance) = ProviderInstance::from_web_url(kind, name, url) else {
+            crate::app::toast(
+                self.weak.as_ref(),
+                Toast::Error,
+                format!("`{}` is not an http(s) instance URL", url.trim()),
+                cx,
+            );
+            return false;
+        };
+        // An update keeps the instance's id, so per-repository
+        // selections naming it keep resolving to the new target.
+        if let Some(old) = &editing {
+            instance.id.clone_from(&old.id);
+        }
+        // The instance being edited is not a duplicate of itself;
+        // every other known instance sharing the host is.
+        let editing_id = editing.as_ref().map(|old| old.id.as_str());
+        if git_providers::all_instances().iter().any(|known| {
+            editing_id != Some(known.id.as_str()) && known.matches_host(&instance.host)
+        }) {
+            crate::app::toast(
+                self.weak.as_ref(),
+                Toast::Error,
+                format!("{} is already a git provider instance", instance.host),
+                cx,
+            );
+            return false;
+        }
+        if let Some(old) = &editing
+            && !has_token
+        {
+            // No new token: the target must stand unchanged — the
+            // stored credential names that kind and host alone. What
+            // is left is a rename, written straight to the registry.
+            if old.kind != kind || !old.host.eq_ignore_ascii_case(&instance.host) {
+                crate::app::toast(
+                    self.weak.as_ref(),
+                    Toast::Error,
+                    "the type or URL changed — enter a token for the new instance",
+                    cx,
+                );
+                return false;
+            }
+            let instances: Vec<ProviderInstance> = git_providers::load_custom()
+                .into_iter()
+                .map(|known| {
+                    if known.id == old.id {
+                        instance.clone()
+                    } else {
+                        known
+                    }
+                })
+                .collect();
+            git_providers::save_custom(&instances);
+            self.custom_rows = Self::snapshot_custom_rows();
+            crate::app::toast(
+                self.weak.as_ref(),
+                Toast::Success,
+                format!("the {} instance is updated", instance.name),
+                cx,
+            );
+            entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
+                root.refresh_project_pull_requests(cx);
+            });
+            cx.notify();
+            return true;
+        }
+        self.custom_signing_in = true;
+        let events = git_providers::start_token_sign_in(instance, SecretString::from(token));
+        Self::drain_token_sign_in(events, true, editing, cx);
+        cx.notify();
+        true
+    }
+
+    /// Drain a token validation: a token that names its account
+    /// stands (a custom instance joins the registry) and unlocks
+    /// the pull-request list; a refusal toasts and the form stands
+    /// back up. `custom` marks the instance as one the user added,
+    /// not a preconfigured default; `editing` names the instance an
+    /// update replaces, when the sign-in edits one.
+    fn drain_token_sign_in(
+        mut events: futures::channel::mpsc::UnboundedReceiver<
+            Result<git_providers::TokenSignIn, String>,
+        >,
+        custom: bool,
+        editing: Option<ProviderInstance>,
+        cx: &Context<Self>,
+    ) {
+        cx.spawn(async move |this: WeakEntity<Self>, cx| {
+            if let Some(result) = events.next().await {
+                let Some(screen) = this.upgrade() else {
+                    return;
+                };
+                screen.update(cx, |screen, cx| {
+                    if custom {
+                        screen.custom_signing_in = false;
+                    } else {
+                        screen.gitea_default_signing_in = false;
+                    }
+                    match result {
+                        Ok(sign_in) => {
+                            if custom {
+                                // The validation already stored the new
+                                // credential; an edit whose target moved
+                                // leaves the old kind/host's credential
+                                // behind, so forget it now.
+                                if let Some(old) = &editing
+                                    && (old.kind != sign_in.instance.kind
+                                        || !old.host.eq_ignore_ascii_case(&sign_in.instance.host))
+                                {
+                                    git_providers::clear_credential(old);
+                                }
+                                let mut instances = git_providers::load_custom();
+                                if let Some(old) = &editing
+                                    && let Some(slot) =
+                                        instances.iter_mut().find(|known| known.id == old.id)
+                                {
+                                    *slot = sign_in.instance.clone();
+                                } else if !instances
+                                    .iter()
+                                    .any(|known| known.id == sign_in.instance.id)
+                                {
+                                    instances.push(sign_in.instance.clone());
+                                }
+                                git_providers::save_custom(&instances);
+                                screen.custom_rows = Self::snapshot_custom_rows();
+                            }
+                            crate::app::toast(
+                                screen.weak.as_ref(),
+                                Toast::Success,
+                                sign_in.login.map_or_else(
+                                    || format!("signed in to {}", sign_in.instance.name),
+                                    |login| {
+                                        format!(
+                                            "signed in to {} as @{}",
+                                            sign_in.instance.name, login
+                                        )
+                                    },
+                                ),
+                                cx,
+                            );
+                            entity::with_weak(screen.weak.as_ref(), cx, |root, cx| {
+                                root.refresh_project_pull_requests(cx);
+                            });
+                        }
+                        Err(message) => {
+                            crate::app::toast(screen.weak.as_ref(), Toast::Error, message, cx);
+                        }
+                    }
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
+    /// Forget `instance`'s credential — the instance definition
+    /// stands; only the sign-in goes.
+    pub fn sign_out_instance(&mut self, instance: &ProviderInstance, cx: &mut Context<Self>) {
+        git_providers::clear_credential(instance);
+        self.custom_rows = Self::snapshot_custom_rows();
+        crate::app::toast(
+            self.weak.as_ref(),
+            Toast::Info,
+            format!("the {} sign-in is forgotten", instance.name),
+            cx,
+        );
+        entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
+            root.refresh_project_pull_requests(cx);
+        });
+        cx.notify();
+    }
+
+    /// Remove a custom instance entirely: its credential goes with
+    /// it, and per-repo selections naming it resolve to nothing
+    /// until a new instance stands.
+    pub fn remove_custom_instance(&mut self, instance: &ProviderInstance, cx: &mut Context<Self>) {
+        git_providers::clear_credential(instance);
+        let instances: Vec<ProviderInstance> = git_providers::load_custom()
+            .into_iter()
+            .filter(|known| known.id != instance.id)
+            .collect();
+        git_providers::save_custom(&instances);
+        self.custom_rows = Self::snapshot_custom_rows();
+        crate::app::toast(
+            self.weak.as_ref(),
+            Toast::Info,
+            format!("the {} instance is removed", instance.name),
+            cx,
+        );
+        entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
+            root.refresh_project_pull_requests(cx);
+        });
+        cx.notify();
     }
 
     /// The About page's check button: ask GitHub now — the cache does
@@ -918,7 +1327,7 @@ impl Render for SettingsScreen {
                                 gate_status,
                                 cx,
                             ),
-                            github_page(self.weak_self.as_ref(), cx),
+                            git_providers_page(self.weak_self.as_ref(), cx),
                             language_servers_page(self.weak_self.as_ref(), cx),
                             ui_page(self.weak.as_ref(), cx),
                             about_page(self.weak_self.as_ref(), cx),
@@ -1196,56 +1605,67 @@ fn warmup_group(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingGroup 
     ])
 }
 
-/// The GitHub page: the sign-in's state and the button that drives it —
-/// signed out, the device flow's codes while they wait to be typed, or
-/// the stored sign-in. No credential is typed or kept in the config
-/// file: the flow issues it, the store keeps it.
-fn github_page(
+/// The Git providers page: the preconfigured instances (GitHub and
+/// GitLab by device flow, Gitea by pasted token) and the custom
+/// instances the user adds — a GitHub Enterprise, a self-hosted
+/// GitLab or Gitea — each signed in with a personal access token.
+/// No credential is typed or kept in the config file: the flows
+/// issue them, the per-instance token stores keep them.
+fn git_providers_page(
     weak_self: Option<&WeakEntity<SettingsScreen>>,
     cx: &Context<SettingsScreen>,
 ) -> SettingPage {
     let muted = cx.theme().muted_foreground;
-    SettingPage::new("GitHub")
+    SettingPage::new("Git providers")
         .icon(IconName::Github)
         .description(
-            "Sign in with GitHub to unlock the pull-request list on GitHub \
-             repositories. The sign-in runs through GitHub's OAuth device flow.",
+            "Sign in to a git provider to unlock the pull-request list on \
+             its repositories. The preconfigured instances are ready to \
+             sign in to; add a custom instance for GitHub Enterprise, a \
+             self-hosted GitLab or Gitea. A repository uses a provider \
+             only when its per-repo setting names it (or auto-detects \
+             GitHub and GitLab) — see the project screen.",
         )
-        .groups(vec![github_account_group(weak_self, muted)])
+        .groups(vec![
+            device_auth_group(Forge::Github, weak_self, muted),
+            device_auth_group(Forge::Gitlab, weak_self, muted),
+            gitea_default_group(weak_self, muted),
+            custom_instances_group(weak_self, muted),
+            add_instance_group(weak_self),
+        ])
 }
 
-/// The account group: the sign-in's state and the controls that drive
-/// it — sign in while no sign-in stands, none while the device flow
-/// runs, sign out while one stands. While the codes wait to be typed,
-/// the verification URI and the user code stand on their own lines,
-/// each with a copy control: gpui's labels are no more selectable
-/// than this, so the buttons are how the reviewer carries the code to
-/// the browser.
-fn github_account_group(
+/// One device-flow forge's account group: the sign-in's state and
+/// the button that drives it.
+fn device_auth_group(
+    forge: Forge,
     weak_self: Option<&WeakEntity<SettingsScreen>>,
     muted: gpui_kit::Hsla,
 ) -> SettingGroup {
     let weak = weak_self.cloned();
     SettingGroup::new()
-        .title("Account")
+        .title(forge.name())
         .item(SettingItem::render(move |_options, _window, cx| {
             // Snapshot the state once per frame — the element builds
             // from owned data, so the handlers can be 'static.
-            let view = entity::read_weak(weak.as_ref(), cx, |screen| screen.github_auth.clone())
-                .unwrap_or(GithubAuthView::SignedOut);
+            let view = entity::read_weak(weak.as_ref(), cx, |screen| match forge {
+                Forge::Github => screen.github_auth.clone(),
+                Forge::Gitlab => screen.gitlab_auth.clone(),
+            })
+            .unwrap_or(DeviceAuthView::SignedOut);
 
             match view {
-                GithubAuthView::SignedOut => v_flex().gap_2().child(status_line(
+                DeviceAuthView::SignedOut => v_flex().gap_2().child(status_line(
                     "Not signed in",
-                    Some(sign_in_button(weak.clone())),
+                    Some(sign_in_button(forge, weak.clone())),
                     muted,
                 )),
-                GithubAuthView::Starting => v_flex().gap_2().child(status_line(
-                    "Starting the GitHub sign-in…",
+                DeviceAuthView::Starting => v_flex().gap_2().child(status_line(
+                    &format!("Starting the {} sign-in…", forge.name()),
                     None::<Button>,
                     muted,
                 )),
-                GithubAuthView::Waiting {
+                DeviceAuthView::Waiting {
                     user_code,
                     verification_uri,
                 } => v_flex()
@@ -1253,7 +1673,10 @@ fn github_account_group(
                     .child(status_line(
                         &format!("Visit {verification_uri} and enter the code"),
                         Some(ui::copy::copy_button(
-                            "copy-github-uri",
+                            match forge {
+                                Forge::Github => "copy-github-uri",
+                                Forge::Gitlab => "copy-gitlab-uri",
+                            },
                             verification_uri,
                             "Copy the verification URL",
                         )),
@@ -1270,7 +1693,10 @@ fn github_account_group(
                                     .child(user_code.clone()),
                             )
                             .child(ui::copy::copy_button(
-                                "copy-github-user-code",
+                                match forge {
+                                    Forge::Github => "copy-github-user-code",
+                                    Forge::Gitlab => "copy-gitlab-user-code",
+                                },
                                 user_code,
                                 "Copy the code",
                             )),
@@ -1281,14 +1707,14 @@ fn github_account_group(
                             .text_color(muted)
                             .child("Waiting for you to authorize…"),
                     ),
-                GithubAuthView::SignedIn { login } => {
+                DeviceAuthView::SignedIn { login } => {
                     let status = login.map_or_else(
                         || "Signed in".to_owned(),
                         |login| format!("Signed in as @{login}"),
                     );
                     v_flex().gap_2().child(status_line(
                         &status,
-                        Some(sign_out_button(weak.clone())),
+                        Some(sign_out_button(forge, weak.clone())),
                         muted,
                     ))
                 }
@@ -1297,21 +1723,509 @@ fn github_account_group(
         .footer(move |_window, _cx| {
             v_flex()
                 .gap_1()
-                .child(div().text_sm().text_color(muted).child(
-                    "The sign-in runs through GitHub's OAuth device flow: diffslicer asks \
-                     GitHub for a code, the browser opens the verification page, and \
+                .child(div().text_sm().text_color(muted).child(format!(
+                    "The sign-in runs through {}'s OAuth device flow: diffslicer asks \
+                     {} for a code, the browser opens the verification page, and \
                      the poll lands an access token — kept in its own file under the \
                      config directory, never in the config file itself.",
-                ))
+                    forge.name(),
+                    forge.name()
+                )))
+        })
+}
+
+/// The preconfigured Gitea instance's group: the sign-in's state
+/// and a token form. Gitea has no device flow diffslicer can ride,
+/// so the reviewer pastes a token the instance issued; it is
+/// validated against `gitea.com` before it stands.
+fn gitea_default_group(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    muted: gpui_kit::Hsla,
+) -> SettingGroup {
+    let weak = weak_self.cloned();
+    SettingGroup::new()
+        .title("Gitea (gitea.com)")
+        .item(SettingItem::render(move |_options, _window, cx| {
+            let Some((token_input, signing_in)) = entity::read_weak(weak.as_ref(), cx, |screen| {
+                (
+                    screen.gitea_default_token.clone(),
+                    screen.gitea_default_signing_in,
+                )
+            }) else {
+                return v_flex().into_any_element();
+            };
+            let login = ProviderInstance::default_for(ProviderKind::Gitea)
+                .and_then(|instance| git_providers::credential_login(&instance));
+            let signed_in = login.is_some();
+            let status = login.map_or_else(
+                || "Not signed in".to_owned(),
+                |login| format!("Signed in as @{login}"),
+            );
+            let mut view = v_flex().gap_2().child(status_line(
+                status,
+                signed_in.then(|| {
+                    let weak = weak.clone();
+                    Button::new("sign-out-gitea-default")
+                        .label("Sign out")
+                        .on_click(move |_, _, cx| {
+                            entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                                if let Some(instance) =
+                                    ProviderInstance::default_for(ProviderKind::Gitea)
+                                {
+                                    screen.sign_out_instance(&instance, cx);
+                                }
+                            });
+                        })
+                }),
+                muted,
+            ));
+            // Signed in, the status and Sign out are the whole group —
+            // the token form belongs only to the signed-out state.
+            if !signed_in {
+                let weak = weak.clone();
+                view = view
+                    .child(div().text_sm().child("Token"))
+                    .child(Input::new(&token_input).w(rems(16.)).mask_toggle())
+                    .child(
+                        Button::new("sign-in-gitea-default")
+                            .label(if signing_in {
+                                "Validating…"
+                            } else {
+                                "Sign in with token"
+                            })
+                            .disabled(signing_in)
+                            .on_click(move |_, _, cx| {
+                                entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                                    screen.start_gitea_default_sign_in(cx);
+                                });
+                            }),
+                    );
+            }
+            view.into_any_element()
+        }))
+}
+
+/// The custom instances group: every instance the user added, with
+/// its sign-in state and the controls that drive it — update edits
+/// the instance in place, remove forgets both definition and
+/// credential.
+fn custom_instances_group(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    muted: gpui_kit::Hsla,
+) -> SettingGroup {
+    let weak = weak_self.cloned();
+    SettingGroup::new()
+        .title("Custom instances")
+        .item(SettingItem::render(move |_options, _window, cx| {
+            let rows = entity::read_weak(weak.as_ref(), cx, |screen| screen.custom_rows.clone())
+                .unwrap_or_default();
+            if rows.is_empty() {
+                return v_flex()
+                    .child(
+                        div()
+                            .text_sm()
+                            .text_color(muted)
+                            .child("No custom instances yet — add one below."),
+                    )
+                    .into_any_element();
+            }
+            v_flex()
+                .gap_2()
+                .children(rows.into_iter().map(|row| {
+                    let instance = row.instance.clone();
+                    let status = row.login.map_or_else(
+                        || format!("{} — not signed in", instance.web_url()),
+                        |login| format!("{} — @{login}", instance.web_url()),
+                    );
+                    v_flex()
+                        .gap_1()
+                        .child(
+                            div()
+                                .font_weight(gpui_kit::FontWeight::MEDIUM)
+                                .child(instance.name.clone()),
+                        )
+                        .child(status_line(
+                            status,
+                            Some(
+                                h_flex()
+                                    .gap_2()
+                                    .child(custom_update_button(&instance, weak.clone()))
+                                    .child(custom_remove_button(&instance, weak.clone())),
+                            ),
+                            muted,
+                        ))
+                        .into_any_element()
+                }))
+                .into_any_element()
+        }))
+}
+
+/// The Add-an-instance group: just the button — the form itself is
+/// the popup [`open_add_instance_dialog`] opens. The token is
+/// validated against the instance before it stands, so a failed
+/// validation adds nothing.
+fn add_instance_group(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingGroup {
+    let weak = weak_self.cloned();
+    SettingGroup::new()
+        .title("Add an instance")
+        .item(SettingItem::render(move |_options, _window, _cx| {
+            let weak = weak.clone();
+            h_flex().justify_end().child(
+                Button::new("add-instance")
+                    .label("Add instance")
+                    .on_click(move |_, window, cx| {
+                        open_add_instance_dialog(weak.as_ref(), window, cx, None);
+                    }),
+            )
+        }))
+}
+
+/// Open the Add/Update-instance dialog: a type dropdown, a display
+/// name, the instance's web URL, and a personal access token. The
+/// form belongs to this opening — created before the builder runs,
+/// since the dialog layer may rebuild it — seeded from `editing`
+/// when this opening updates an instance, with the token always
+/// blank (a stored credential is never shown). The layer owns the
+/// overlay, Esc, and the one-time initial focus. Submit hands the
+/// snapshot to the screen and closes only on acceptance; a refusal
+/// toasts and the dialog stays. The `on_ok` prop keeps the keyboard
+/// path: Enter runs the same submit.
+/// A fresh Add/Update dialog draft, seeded from `editing` when the
+/// opening updates an instance. The token always starts blank — a
+/// stored credential is never shown.
+#[expect(clippy::used_underscore_binding)]
+fn new_add_instance_form(
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+    editing: Option<ProviderInstance>,
+) -> Entity<AddInstanceForm> {
+    let form = cx.new(|cx| AddInstanceForm {
+        kind: editing
+            .as_ref()
+            .map_or(ProviderKind::Github, |old| old.kind),
+        name: cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder("e.g. GitHub Enterprise");
+            if let Some(old) = &editing {
+                input.set_value(old.name.clone(), window, cx);
+            }
+            input
+        }),
+        url: cx.new(|cx| {
+            let mut input = InputState::new(window, cx).placeholder("https://gh.example.com");
+            if let Some(old) = &editing {
+                input.set_value(old.web_url(), window, cx);
+            }
+            input
+        }),
+        token: cx.new(|cx| {
+            InputState::new(window, cx)
+                .placeholder(if editing.is_some() {
+                    "Leave blank to keep the current token"
+                } else {
+                    "Paste a personal access token"
+                })
+                .masked(true)
+        }),
+        editing,
+        _url_subscription: None,
+    });
+    // Typing in the URL field repaints the dialog, so the token
+    // link under it tracks the host as it is written.
+    form.update(cx, |form, cx| {
+        let url = form.url.clone();
+        form._url_subscription =
+            Some(cx.subscribe(&url, |_form, _input, event: &InputEvent, cx| {
+                if matches!(event, InputEvent::Change) {
+                    cx.notify();
+                }
+            }));
+    });
+    form
+}
+
+fn open_add_instance_dialog(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    window: &mut Window,
+    cx: &mut gpui_kit::App,
+    editing: Option<ProviderInstance>,
+) {
+    if window.has_active_dialog(cx) {
+        return;
+    }
+    let form = new_add_instance_form(window, cx, editing);
+    let weak_self = weak_self.cloned();
+    let initial_focus = Cell::new(true);
+    // The dialog's id arrives with `open_dialog`'s return; the
+    // buttons close through it once the user can click them.
+    let dialog_id = Rc::new(Cell::new(None::<DialogId>));
+    let id_ref = dialog_id.clone();
+    let id = window.open_dialog(cx, move |dialog, window, cx| {
+        if initial_focus.replace(false) {
+            form.read(cx).name.focus_handle(cx).focus(window, cx);
+        }
+        let id_cancel = id_ref.clone();
+        let cancel = Button::new("add-instance-cancel")
+            .ghost()
+            .small()
+            .label("Cancel")
+            .on_click(move |_, window, cx| {
+                if let Some(id) = id_cancel.get() {
+                    window.close_dialog_by_id(id, cx);
+                }
+            });
+        let editing = form.read(cx).editing.is_some();
+        let weak_submit = weak_self.clone();
+        let form_submit = form.clone();
+        let id_submit = id_ref.clone();
+        let submit = Button::new("add-instance-submit")
+            .small()
+            .label(if editing {
+                "Save changes"
+            } else {
+                "Add & sign in"
+            })
+            .on_click(move |_, window, cx| {
+                if submit_add_instance(weak_submit.as_ref(), &form_submit, cx)
+                    && let Some(id) = id_submit.get()
+                {
+                    window.close_dialog_by_id(id, cx);
+                }
+            });
+        let weak_ok = weak_self.clone();
+        let form_ok = form.clone();
+        dialog
+            .title(if editing {
+                "Update instance"
+            } else {
+                "Add an instance"
+            })
+            .child(
+                div()
+                    .text_sm()
+                    .text_color(cx.theme().muted_foreground)
+                    .child(if editing {
+                        "Leave the token blank to keep the current sign-in; a new \
+                         token is validated against the instance before it stands."
+                    } else {
+                        "The token is validated against the instance before it \
+                         stands — a failed validation adds nothing."
+                    }),
+            )
+            .child(
+                v_flex()
+                    .gap_2()
+                    .child(
+                        v_flex()
+                            .gap_1()
+                            .child(div().text_sm().child("Type"))
+                            .child(add_instance_type_dropdown(form.clone(), cx))
+                            .child(provider_doc(
+                                form.read(cx).kind,
+                                cx.theme().muted_foreground,
+                            )),
+                    )
+                    .child(dialog_field("Display name", &form.read(cx).name, false))
+                    .child(dialog_field("Instance URL", &form.read(cx).url, false))
+                    .when_some(
+                        token_create_link(
+                            form.read(cx).kind,
+                            form.read(cx).url.read(cx).value().as_ref(),
+                        ),
+                        gpui_kit::ParentElement::child,
+                    )
+                    .child(dialog_field(
+                        "Personal access token",
+                        &form.read(cx).token,
+                        true,
+                    )),
+            )
+            .button_props(
+                DialogButtonProps::default()
+                    .on_ok(move |_, _, cx| submit_add_instance(weak_ok.as_ref(), &form_ok, cx)),
+            )
+            .footer(DialogFooter::new().child(cancel).child(submit))
+    });
+    dialog_id.set(Some(id));
+}
+
+/// Submit the Add/Update-instance dialog's draft: snapshot the
+/// form and hand it to the screen, whose submit validates the
+/// token (or renames in place when no token is given). Whether the
+/// submit was accepted decides the dialog's close.
+fn submit_add_instance(
+    weak: Option<&WeakEntity<SettingsScreen>>,
+    form: &Entity<AddInstanceForm>,
+    cx: &mut gpui_kit::App,
+) -> bool {
+    let draft = form.read(cx);
+    let (editing, kind, name, url, token) = (
+        draft.editing.clone(),
+        draft.kind,
+        draft.name.read(cx).value().to_string(),
+        draft.url.read(cx).value().to_string(),
+        draft.token.read(cx).value().to_string(),
+    );
+    entity::with_weak(weak, cx, |screen, cx| {
+        screen.submit_custom_instance(editing, kind, &name, &url, token, cx)
+    })
+    .unwrap_or(false)
+}
+
+/// The type dropdown: the standing kind as its label over the
+/// checked menu; a pick writes the form and repaints the label.
+fn add_instance_type_dropdown(
+    form: Entity<AddInstanceForm>,
+    cx: &gpui_kit::App,
+) -> impl IntoElement {
+    let current = form.read(cx).kind;
+    // The trigger takes the form's whole width — a spread child row
+    // pins the label left and the chevron right, since a Button's
+    // own justify styles its outer box, not its content row. The
+    // menu anchors centered under it and stretches to the form's
+    // width (the 448px dialog less its 16px padding), so it never
+    // hangs off to one side.
+    Button::new("add-instance-type")
+        .debug_selector(|| "add-instance-type".to_owned())
+        .ghost()
+        .small()
+        .w_full()
+        .accessibility_label("Type")
+        .child(
+            h_flex()
+                .w_full()
+                .justify_between()
+                .items_center()
+                .child(div().child(current.as_str().to_owned()))
+                .child(Icon::new(IconName::ChevronDown).size_3()),
+        )
+        .dropdown_menu_with_anchor(Anchor::TopCenter, move |menu, _window, _cx| {
+            let mut menu = menu.min_w(px(416.));
+            for kind in [
+                ProviderKind::Github,
+                ProviderKind::Gitlab,
+                ProviderKind::Gitea,
+            ] {
+                let form = form.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(kind.as_str())
+                        .checked(current == kind)
+                        .on_click(move |_, _, cx| {
+                            form.update(cx, |form, cx| {
+                                form.kind = kind;
+                                cx.notify();
+                            });
+                        }),
+                );
+            }
+            menu
+        })
+}
+
+/// The token-creation page for `kind` on `host` — the link under
+/// the URL field, and the `{host}` template the provider notes use.
+fn token_url(kind: ProviderKind, host: &str) -> String {
+    match kind {
+        ProviderKind::Github => format!("https://{host}/settings/tokens"),
+        ProviderKind::Gitlab => format!("https://{host}/-/profile/personal_access_tokens"),
+        ProviderKind::Gitea => format!("https://{host}/user/settings/applications"),
+    }
+}
+
+/// The clickable "Create a token" link under the URL field: only
+/// while the URL as typed names a host, so an empty (or not yet
+/// parseable) URL shows no link.
+fn token_create_link(kind: ProviderKind, url: &str) -> Option<Button> {
+    let instance = ProviderInstance::from_web_url(kind, "", url).ok()?;
+    let url = token_url(kind, &instance.host);
+    Some(
+        Button::new("create-token-link")
+            .ghost()
+            .small()
+            .icon(IconName::ExternalLink)
+            .label("Create a token")
+            .tooltip(format!("Open {url} in your browser"))
+            .on_click(move |_, _, _| {
+                github_auth::open_browser(&url);
+            }),
+    )
+}
+
+/// The selected provider's setup notes, under its Type dropdown:
+/// where its API rides and where to mint a token with the scopes
+/// diffslicer's sign-in requires. `{host}` stands for the instance
+/// URL being entered.
+fn provider_doc(kind: ProviderKind, muted: gpui_kit::Hsla) -> impl IntoElement {
+    let (api, scopes) = match kind {
+        ProviderKind::Github => (
+            "API base: https://{host}/api/v3 (github.com uses https://api.github.com)",
+            "A classic token with the `repo` scope.",
+        ),
+        ProviderKind::Gitlab => (
+            "API base: https://{host}/api/v4",
+            "A token with the `api` scope.",
+        ),
+        ProviderKind::Gitea => (
+            "API base: https://{host}/api/v1",
+            "A token with the `write:repository`, `read:issue`, `write:issue`, and `read:user` scopes.",
+        ),
+    };
+    let token_page = format!("Create a token at {}", token_url(kind, "{host}"));
+    v_flex()
+        .gap_1()
+        .child(div().text_sm().text_color(muted).child(api))
+        .child(div().text_sm().text_color(muted).child(token_page))
+        .child(div().text_sm().text_color(muted).child(scopes))
+}
+
+/// One labeled input of the Add-instance dialog.
+fn dialog_field(label: &str, input: &Entity<InputState>, masked: bool) -> impl IntoElement {
+    let mut field = Input::new(input).w_full();
+    if masked {
+        field = field.mask_toggle();
+    }
+    v_flex()
+        .gap_1()
+        .child(div().text_sm().child(label.to_owned()))
+        .child(field)
+}
+
+/// The Update button for one custom instance: opens the
+/// Add/Update dialog seeded from the instance, so its type, name,
+/// URL, and token can be changed in place.
+fn custom_update_button(
+    instance: &ProviderInstance,
+    weak: Option<WeakEntity<SettingsScreen>>,
+) -> Button {
+    let instance = instance.clone();
+    Button::new(format!("update-custom-{}", instance.id))
+        .label("Update")
+        .on_click(move |_, window, cx| {
+            open_add_instance_dialog(weak.as_ref(), window, cx, Some(instance.clone()));
+        })
+}
+
+/// The remove button for one custom instance: forgets the
+/// credential and the instance definition.
+fn custom_remove_button(
+    instance: &ProviderInstance,
+    weak: Option<WeakEntity<SettingsScreen>>,
+) -> Button {
+    let instance = instance.clone();
+    Button::new(format!("remove-custom-{}", instance.id))
+        .label("Remove")
+        .on_click(move |_, _, cx| {
+            entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                screen.remove_custom_instance(&instance, cx);
+            });
         })
 }
 
 /// A row's standing shape: the status text and, when one stands, the
-/// control beside it — status left, control right. The GitHub account
-/// and the updates group both ride it. The control rides any element —
-/// the sign-in button and the copy control alike.
+/// control beside it — status left, control right. The forge account
+/// pages and the updates group both ride it. The control rides any
+/// element — the sign-in button and the copy control alike.
 fn status_line(
-    status: &str,
+    status: impl Into<String>,
     control: Option<impl IntoElement>,
     muted: gpui_kit::Hsla,
 ) -> impl IntoElement {
@@ -1319,29 +2233,29 @@ fn status_line(
         .items_center()
         .justify_between()
         .gap_2()
-        .child(div().text_sm().text_color(muted).child(status.to_owned()))
+        .child(div().text_sm().text_color(muted).child(status.into()))
         .when_some(control, gpui_kit::ParentElement::child)
 }
 
-/// The sign-in button: starts the device flow through the screen's
-/// handle.
-fn sign_in_button(weak: Option<WeakEntity<SettingsScreen>>) -> Button {
-    Button::new("sign-in-github")
-        .label("Sign in with GitHub")
+/// The sign-out button: forgets the stored sign-in.
+fn sign_out_button(forge: Forge, weak: Option<WeakEntity<SettingsScreen>>) -> Button {
+    Button::new(format!("sign-out-{}", forge.name().to_ascii_lowercase()))
+        .label("Sign out")
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
-                screen.start_github_sign_in(cx);
+                screen.sign_out_forge(forge, cx);
             });
         })
 }
 
-/// The sign-out button: forgets the stored sign-in.
-fn sign_out_button(weak: Option<WeakEntity<SettingsScreen>>) -> Button {
-    Button::new("sign-out-github")
-        .label("Sign out")
+/// The sign-in button: starts the device flow through the screen's
+/// handle.
+fn sign_in_button(forge: Forge, weak: Option<WeakEntity<SettingsScreen>>) -> Button {
+    Button::new(format!("sign-in-{}", forge.name().to_ascii_lowercase()))
+        .label(format!("Sign in with {}", forge.name()))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
-                screen.sign_out_github(cx);
+                screen.start_forge_sign_in(forge, cx);
             });
         })
 }
@@ -2388,13 +3302,13 @@ mod tests {
         screen.update(cx, |screen, _| screen.set_weak_self(weak_self));
 
         let states = [
-            GithubAuthView::SignedOut,
-            GithubAuthView::Starting,
-            GithubAuthView::Waiting {
+            DeviceAuthView::SignedOut,
+            DeviceAuthView::Starting,
+            DeviceAuthView::Waiting {
                 user_code: "WDJB-MJHT".to_owned(),
                 verification_uri: "https://github.com/login/device".to_owned(),
             },
-            GithubAuthView::SignedIn {
+            DeviceAuthView::SignedIn {
                 login: Some("octocat".to_owned()),
             },
         ];

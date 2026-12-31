@@ -31,6 +31,10 @@ pub enum DiffslicerError {
     Git(String),
     #[error("GitHub error: {0}")]
     GitHub(String),
+    /// A git-provider error from a forge other than GitHub — the
+    /// GitLab or Gitea adapter's own failures, normalized into one shape.
+    #[error("Provider error: {0}")]
+    Provider(String),
     #[error("cannot parse diff: {0}")]
     DiffParse(#[from] diffy::patch_set::PatchSetParseError),
     #[error("LLM grouping is invalid: {0}")]

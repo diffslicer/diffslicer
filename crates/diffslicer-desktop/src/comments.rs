@@ -720,6 +720,7 @@ mod tests {
             number,
             title: title.to_owned(),
             base: "main".to_owned(),
+            head: String::new(),
         };
         // The title is display, not identity: a retitled pull request
         // reads back the comments left on it.

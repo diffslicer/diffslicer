@@ -93,12 +93,12 @@ mod details;
 mod discussion;
 mod feedback;
 mod find;
-mod github;
 mod hover;
 mod menu;
 mod overview_sheet;
 mod peek;
 mod peek_hover;
+mod provider;
 mod repo_watch;
 mod review_sheet;
 mod reviews;
@@ -165,8 +165,8 @@ use checks::Checks;
 use chunks::DiffView;
 use comment_input::CommentInput;
 use feedback::FeedbackStore;
-use github::PrAction;
 use peek_hover::PeekHover;
+use provider::PrAction;
 use repo_watch::RepoWatch;
 use session::Session;
 use sidebar::Sidebar;
@@ -338,6 +338,12 @@ pub struct ReviewScreen {
     /// The peek & hover group: the stacked peek sheets and the hover
     /// gesture's stands. See [`PeekHover`].
     peek_hover: PeekHover,
+    /// The forge the session's origin names — the author links spell
+    /// their profiles after it. `None` for a local-only review.
+    pub provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    /// The origin's host, for self-hosted forges whose profile URLs
+    /// spell after their own host.
+    pub provider_host: Option<String>,
 }
 
 impl ReviewScreen {
@@ -366,6 +372,7 @@ impl ReviewScreen {
                 screen.on_watch_event(ev, cx);
             })
         });
+        let remote = diffslicer_git_providers::git_providers::resolve(&repo_root);
         Self {
             weak,
             stack,
@@ -409,6 +416,8 @@ impl ReviewScreen {
             // sheet's first open.
             overview_comment_input: None,
             posting_comment: false,
+            provider_kind: remote.as_ref().map(|remote| remote.kind),
+            provider_host: remote.map(|remote| remote.host),
             // The peek & hover group: the stacked sheets and the hover
             // gesture's stands.
             peek_hover: PeekHover::default(),
@@ -3091,6 +3100,7 @@ mod tests {
             number: 12,
             title: "Add a thing".to_owned(),
             base: "main".to_owned(),
+            head: String::new(),
         }
     }
 

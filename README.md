@@ -22,7 +22,7 @@ Here's the core loop for using it:
 * Exclude tests from the review
 * Full LSP integration for code intelligence
 * However and go-to-defenition support
-* Github integration for forks and PRs
+* GitHub, GitLab, and Gitea integration for forks, pull requests, and merge requests
 * Small token usage upon split
 
 

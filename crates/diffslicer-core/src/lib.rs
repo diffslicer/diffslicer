@@ -1,7 +1,10 @@
 pub mod config;
 pub mod git;
+pub mod gitea;
 pub mod github;
+pub mod gitlab;
 pub mod observer;
+pub mod provider;
 
 pub(crate) mod arranger;
 pub(crate) mod error;
