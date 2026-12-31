@@ -2125,7 +2125,7 @@ impl ReviewScreen {
             .h_full()
             .child(
                 ui::status::centered()
-                    .child(ui::status::animated_logo())
+                    .child(ui::status::animated_logo(cx))
                     .child(div().text_color(cx.theme().muted_foreground).child(mood))
                     .child(
                         Button::new("cancel-split")

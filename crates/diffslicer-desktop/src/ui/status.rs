@@ -25,17 +25,18 @@ pub fn centered() -> gpui_kit::Div {
 
 /// The animated loading logo, centred in place of a spinner: the
 /// `difflogouncut` animation — the slice eases to the cut position,
-/// holds 100 ms, and eases back on a 1.5 s loop — rendered as a GIF,
-/// since GPUI's `img` animates GIF frames where `svg()` would paint
-/// only a monochrome mask and ignore the SMIL. `w_40`/`h(126.4)` keep
-/// the mark's 59.78:47.22 aspect.
+/// holds 100 ms, and eases back on a 1.5 s loop — rendered as a GIF
+/// in the active theme's palette (`theme::logo_animated_for`), since
+/// GPUI's `img` animates GIF frames where `svg()` would paint only a
+/// monochrome mask and ignore the SMIL. `w_40`/`h(126.4)` keep the
+/// mark's 59.78:47.22 aspect.
 ///
 /// The `.id` is load-bearing: GPUI keeps an image's frame state under
 /// its element ID and only requests animation frames for identified
 /// images, so without it every layout restarts at frame 0 and the
 /// logo stands still.
-pub fn animated_logo() -> impl IntoElement {
-    img("logo-animated.gif")
+pub fn animated_logo(cx: &App) -> impl IntoElement {
+    img(crate::theme::logo_animated_for(cx.theme().theme_name()))
         .id("animated-loading-logo")
         .w_40()
         .h(gpui_kit::px(126.4))
@@ -47,7 +48,7 @@ pub fn animated_logo() -> impl IntoElement {
 pub fn loading_pane(text: impl Into<String>, cx: &App) -> AnyElement {
     let text = text.into();
     centered()
-        .child(animated_logo())
+        .child(animated_logo(cx))
         .child(div().text_color(cx.theme().muted_foreground).child(text))
         .into_any_element()
 }

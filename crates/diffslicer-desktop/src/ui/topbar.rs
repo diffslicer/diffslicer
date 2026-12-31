@@ -44,12 +44,13 @@ pub fn render(
         .bg(cx.theme().background)
         .child(
             // The brand is the logo itself rather than a text wordmark:
-            // `logo.png`, the raster of `images/logo.svg` served by the
-            // app's asset source. GPUI's `svg()` element paints a
+            // a raster of `images/logo.svg` in the active theme's
+            // palette, served by the app's asset source
+            // (`theme::logo_png_for`). GPUI's `svg()` element paints a
             // monochrome alpha mask tinted with one colour, which would
-            // flatten the mark's green/red fills — the `img` keeps the
-            // colour. `w_8`/`h(25.3)` (32×25.3) keep its 59.78:47.22
-            // aspect and leave the `h_12` bar's top and bottom clear.
+            // flatten the mark's fills — the `img` keeps the colour.
+            // `w_8`/`h(25.3)` (32×25.3) keep its 59.78:47.22 aspect
+            // and leave the `h_12` bar's top and bottom clear.
             //
             // `ml_3` puts the logo on the sidebar rail's axis: the rail
             // is `w_24` (96px) with its items centred, so its centre is
@@ -57,7 +58,7 @@ pub fn render(
             // plus this 12px margin leaves the 32px-wide logo centred
             // at exactly 48px, above the rail items below it.
             h_flex().flex_1().min_w_0().child(
-                img("logo.png")
+                img(crate::theme::logo_png_for(cx.theme().theme_name()))
                     .w_8()
                     .h(gpui_kit::px(25.3))
                     .ml_3()

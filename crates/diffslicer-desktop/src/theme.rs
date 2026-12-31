@@ -42,6 +42,41 @@ pub fn install_gruvbox(cx: &mut gpui_kit::App) {
     }
 }
 
+/// The topbar logo asset for a theme: one raster per registered
+/// theme, recolored from the same geometry (see
+/// `logo-{slug}.png` in `icons/`). Unknown themes fall back to the
+/// base `logo.png` (the Gruvbox Light painting of `images/logo.svg`).
+pub fn logo_png_for(theme_name: &str) -> &'static str {
+    match theme_name {
+        "Default Light" => "logo-default-light.png",
+        "Default Dark" => "logo-default-dark.png",
+        "Gruvbox Light" => "logo-gruvbox-light.png",
+        "Gruvbox Dark" => "logo-gruvbox-dark.png",
+        "Catppuccin Latte" => "logo-catppuccin-latte.png",
+        "Catppuccin Frappe" => "logo-catppuccin-frappe.png",
+        "Catppuccin Macchiato" => "logo-catppuccin-macchiato.png",
+        "Catppuccin Mocha" => "logo-catppuccin-mocha.png",
+        _ => "logo.png",
+    }
+}
+
+/// The animated loading-logo asset for a theme: the same per-theme
+/// recoloring as [`logo_png_for`], as a frame-by-frame GIF. Unknown
+/// themes fall back to the base `logo-animated.gif`.
+pub fn logo_animated_for(theme_name: &str) -> &'static str {
+    match theme_name {
+        "Default Light" => "logo-default-light.gif",
+        "Default Dark" => "logo-default-dark.gif",
+        "Gruvbox Light" => "logo-gruvbox-light.gif",
+        "Gruvbox Dark" => "logo-gruvbox-dark.gif",
+        "Catppuccin Latte" => "logo-catppuccin-latte.gif",
+        "Catppuccin Frappe" => "logo-catppuccin-frappe.gif",
+        "Catppuccin Macchiato" => "logo-catppuccin-macchiato.gif",
+        "Catppuccin Mocha" => "logo-catppuccin-mocha.gif",
+        _ => "logo-animated.gif",
+    }
+}
+
 /// Register the Catppuccin flavors alongside Gruvbox. They are pins
 /// only — the System default stays Gruvbox, so the light/dark slots
 /// are left alone. Called from `main`, right after
@@ -223,6 +258,62 @@ mod tests {
         assert_eq!(
             cx.update(|cx| Theme::global(cx).colors.background),
             accent(0x1E_1E_2E)
+        );
+    }
+
+    /// Every registered theme maps to its own logo assets, and an
+    /// unknown name falls back to the base painting.
+    #[test]
+    fn logo_assets_follow_the_theme_name() {
+        for (name, png, gif) in [
+            (
+                "Default Light",
+                "logo-default-light.png",
+                "logo-default-light.gif",
+            ),
+            (
+                "Default Dark",
+                "logo-default-dark.png",
+                "logo-default-dark.gif",
+            ),
+            (
+                "Gruvbox Light",
+                "logo-gruvbox-light.png",
+                "logo-gruvbox-light.gif",
+            ),
+            (
+                "Gruvbox Dark",
+                "logo-gruvbox-dark.png",
+                "logo-gruvbox-dark.gif",
+            ),
+            (
+                "Catppuccin Latte",
+                "logo-catppuccin-latte.png",
+                "logo-catppuccin-latte.gif",
+            ),
+            (
+                "Catppuccin Frappe",
+                "logo-catppuccin-frappe.png",
+                "logo-catppuccin-frappe.gif",
+            ),
+            (
+                "Catppuccin Macchiato",
+                "logo-catppuccin-macchiato.png",
+                "logo-catppuccin-macchiato.gif",
+            ),
+            (
+                "Catppuccin Mocha",
+                "logo-catppuccin-mocha.png",
+                "logo-catppuccin-mocha.gif",
+            ),
+        ] {
+            assert_eq!(super::logo_png_for(name), png, "{name}");
+            assert_eq!(super::logo_animated_for(name), gif, "{name}");
+        }
+        assert_eq!(super::logo_png_for("Some Future Theme"), "logo.png");
+        assert_eq!(
+            super::logo_animated_for("Some Future Theme"),
+            "logo-animated.gif"
         );
     }
 
