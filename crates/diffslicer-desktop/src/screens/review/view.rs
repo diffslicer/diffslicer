@@ -12,12 +12,9 @@ use std::{
     rc::Rc,
 };
 
-use diffslicer_core::{
-    SplitChunk,
-    config::ContextMode,
-    github::{ReviewEvent, ThreadComment},
-    observer::SplitEvent,
-};
+use diffslicer_core::{SplitChunk, config::ContextMode, observer::SplitEvent};
+use diffslicer_git_providers::github::{ReviewEvent, ThreadComment};
+
 use gpui_kit::{
     ClipboardItem, Context, DragMoveEvent, Entity, Focusable as _, FontWeight,
     InteractiveElement as _, MouseButton, MouseDownEvent, StatefulInteractiveElement as _,
@@ -212,7 +209,7 @@ impl ReviewScreen {
             .when_some(
                 self.feedback
                     .reviews()
-                    .and_then(diffslicer_core::github::review_verdict),
+                    .and_then(diffslicer_git_providers::github::review_verdict),
                 |this, verdict| {
                     // The request's verdict at a glance: the approval or
                     // the request for changes the reviews stand — the
@@ -1090,7 +1087,7 @@ pub(super) fn author_name(
     scope: &str,
     item_id: u64,
     author: &str,
-    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_kind: Option<diffslicer_git_providers::provider::ProviderKind>,
     provider_host: Option<&str>,
     _cx: &gpui_kit::App,
 ) -> gpui_kit::AnyElement {
@@ -3097,7 +3094,7 @@ pub(super) struct ThreadRenderState {
     pub my_login: Option<String>,
     /// The forge the session's origin names — the author links
     /// spell their profiles after it.
-    pub provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    pub provider_kind: Option<diffslicer_git_providers::provider::ProviderKind>,
     pub provider_host: Option<String>,
     /// The comment the open edit composer stands beneath, and its box.
     pub edit_parent: Option<u64>,
@@ -3174,8 +3171,8 @@ fn thread_snapshot(
         };
         let path = root.path.clone();
         let side = match root.side {
-            diffslicer_core::github::ReviewCommentSide::Original => DiffSide::Original,
-            diffslicer_core::github::ReviewCommentSide::Modified => DiffSide::Modified,
+            diffslicer_git_providers::github::ReviewCommentSide::Original => DiffSide::Original,
+            diffslicer_git_providers::github::ReviewCommentSide::Modified => DiffSide::Modified,
         };
         let Some(line) = root.line else {
             // File-level: the pin stands at the file block's top, the

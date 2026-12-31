@@ -35,11 +35,10 @@ use gpui_kit::{
     prelude::*,
 };
 
-use diffslicer_core::{
-    git::WorkingTreeStats,
-    github::{PullRequest, ReviewDecision},
-};
+use diffslicer_core::git::WorkingTreeStats;
+use diffslicer_git_providers::github::{PullRequest, ReviewDecision};
 
+use crate::git_providers::{self, RepoProviderSelection};
 use crate::{
     activity::{self, Activity},
     app::{DiffslicerApp, Toast},
@@ -52,7 +51,6 @@ use crate::{
     watcher::{self, Watcher},
     worker::{self, Outcome, ProjectInfo, ReviewTarget, WorkerHandle},
 };
-use diffslicer_git_providers::git_providers::{self, RepoProviderSelection};
 
 /// The uncommitted row's label — and the text the search matches it
 /// against.
@@ -148,27 +146,27 @@ pub struct ProjectScreen {
 /// A forge without a parseable origin falls back to GitHub's
 /// sign-in, the historical reading for local-only reviews.
 fn forge_account(repo: &std::path::Path) -> (Option<String>, Option<String>) {
-    let remote = diffslicer_git_providers::git_providers::resolve(repo);
+    let remote = crate::git_providers::resolve(repo);
     match remote
         .as_ref()
         .map(|remote| (remote.kind, remote.host.as_str()))
     {
-        Some((diffslicer_core::provider::ProviderKind::Github, host)) => {
-            let auth = diffslicer_git_providers::github_auth::load_for_host(host);
+        Some((diffslicer_git_providers::provider::ProviderKind::Github, host)) => {
+            let auth = crate::github_auth::load_for_host(host);
             (
                 auth.as_ref().and_then(|auth| auth.login.clone()),
                 auth.and_then(|auth| auth.avatar_url),
             )
         }
-        Some((diffslicer_core::provider::ProviderKind::Gitlab, host)) => {
-            let auth = diffslicer_git_providers::gitlab_auth::load_for_host(host);
+        Some((diffslicer_git_providers::provider::ProviderKind::Gitlab, host)) => {
+            let auth = crate::gitlab_auth::load_for_host(host);
             (
                 auth.as_ref().and_then(|auth| auth.login.clone()),
                 auth.and_then(|auth| auth.avatar_url),
             )
         }
-        Some((diffslicer_core::provider::ProviderKind::Gitea, host)) => {
-            let auth = diffslicer_git_providers::gitea_auth::load_for_host(host);
+        Some((diffslicer_git_providers::provider::ProviderKind::Gitea, host)) => {
+            let auth = crate::gitea_auth::load_for_host(host);
             (
                 auth.as_ref().and_then(|auth| auth.login.clone()),
                 auth.and_then(|auth| auth.avatar_url),
@@ -177,7 +175,7 @@ fn forge_account(repo: &std::path::Path) -> (Option<String>, Option<String>) {
         // No provider under the selection — the historical reading
         // for local-only reviews: GitHub's sign-in.
         _ => {
-            let auth = diffslicer_git_providers::github_auth::load();
+            let auth = crate::github_auth::load();
             (
                 auth.as_ref().and_then(|auth| auth.login.clone()),
                 auth.and_then(|auth| auth.avatar_url),

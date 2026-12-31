@@ -153,7 +153,7 @@ impl ReviewScreen {
     /// network's round trip.
     pub(crate) fn note_reviews_landed(
         &mut self,
-        reviews: Vec<diffslicer_core::github::PullRequestReview>,
+        reviews: Vec<diffslicer_git_providers::github::PullRequestReview>,
         cx: &mut Context<Self>,
     ) {
         // The in-flight stands ride over the answer — the same footing
@@ -193,26 +193,26 @@ impl ReviewScreen {
 /// The order rides `submitted_at` — the API's own ISO 8601 stamps sort
 /// as strings, the shape's fixed format making the lex order the time
 /// order; a stamp the shape allows but the endpoint never sends stands
-/// first. The counters ride [`diffslicer_core::github::review_counters`]:
+/// first. The counters ride [`diffslicer_git_providers::github::review_counters`]:
 /// the REST attribution joined with the threads' resolution index.
 pub(super) fn sidebar_rows(
-    reviews: Option<&[diffslicer_core::github::PullRequestReview]>,
-    threads: Option<&[diffslicer_core::github::ReviewThread]>,
+    reviews: Option<&[diffslicer_git_providers::github::PullRequestReview]>,
+    threads: Option<&[diffslicer_git_providers::github::ReviewThread]>,
 ) -> Vec<SidebarReviewRow> {
-    use diffslicer_core::github::ReviewThread;
+    use diffslicer_git_providers::github::ReviewThread;
 
     let Some(reviews) = reviews else {
         return Vec::new();
     };
     let empty_threads: Vec<ReviewThread> = Vec::new();
     let threads = threads.unwrap_or(&empty_threads);
-    let counters = diffslicer_core::github::review_counters(reviews, threads);
+    let counters = diffslicer_git_providers::github::review_counters(reviews, threads);
     // The fold: a shell stands with nothing but replies — every
     // comment a reply whose chain the threads still carry a root for.
     // A shell carrying a chain-lost reply keeps its row: that reply
     // stands flat in the shell's own sheet, and folding would lose it.
     let reply_roots = super::feedback::reply_roots(threads);
-    let folded = |review: &diffslicer_core::github::PullRequestReview| {
+    let folded = |review: &diffslicer_git_providers::github::PullRequestReview| {
         !review.comments.is_empty()
             && review.comments.iter().all(|comment| {
                 reply_roots
@@ -221,7 +221,7 @@ pub(super) fn sidebar_rows(
             })
     };
 
-    let mut ordered: Vec<&diffslicer_core::github::PullRequestReview> =
+    let mut ordered: Vec<&diffslicer_git_providers::github::PullRequestReview> =
         reviews.iter().filter(|review| !folded(review)).collect();
     // Stable sort: reviews sharing a stamp keep the API's order.
     ordered.sort_by(|a, b| {
@@ -247,7 +247,7 @@ pub(super) fn sidebar_rows(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use diffslicer_core::github::{
+    use diffslicer_git_providers::github::{
         PullRequestReview, ReviewCommentSide, ReviewCounters, ReviewState, ReviewThread,
         ReviewThreadComment, ThreadComment,
     };

@@ -1,4 +1,4 @@
-//! The GitLab adapter: the [`Provider`] trait over the GitLab REST
+//! The GitLab adapter: the [`GitProvider`] trait over the GitLab REST
 //! API v4, on `gitlab.com` for now.
 //!
 //! The client rides the workspace's reqwest transport directly —
@@ -16,21 +16,18 @@
 //! conclusion), discussions become review threads and — grouped by
 //! author, with their approvals — reviews, and merge requests become
 //! pull requests. What GitLab
-//! cannot express degrades honestly — see the [`Provider`] docs.
+//! cannot express degrades honestly — see the [`GitProvider`] docs.
 
 use reqwest::Method;
 use secrecy::{ExposeSecret as _, SecretString};
 
-use crate::{
-    DiffslicerError,
-    error::DiffslicerResult,
-    provider::{
-        CheckRun, MergeMethod, PendingWorkflowRun, Provider, ProviderKind, ProviderUser,
-        PullRequest, PullRequestComment, PullRequestDiscussion, PullRequestReview, RepoRef,
-        ReviewComment, ReviewCommentSide, ReviewDecision, ReviewEvent, ReviewState, ReviewThread,
-        ReviewThreadComment, ThreadComment, WorkflowJobLog, provider_error,
-    },
+use crate::provider::{
+    CheckRun, GitProvider, MergeMethod, PendingWorkflowRun, ProviderKind, ProviderUser,
+    PullRequest, PullRequestComment, PullRequestDiscussion, PullRequestReview, RepoRef,
+    ReviewComment, ReviewCommentSide, ReviewDecision, ReviewEvent, ReviewState, ReviewThread,
+    ReviewThreadComment, ThreadComment, WorkflowJobLog, provider_error,
 };
+use diffslicer_core::{DiffslicerError, DiffslicerResult};
 
 /// The default API base: `gitlab.com`'s REST API v4.
 pub const GITLAB_COM_API_BASE: &str = "https://gitlab.com/api/v4";
@@ -349,7 +346,7 @@ fn range_endpoint(side: ReviewCommentSide, line: u32) -> serde_json::Value {
     }
 }
 
-impl Provider for GitlabClient {
+impl GitProvider for GitlabClient {
     fn kind(&self) -> ProviderKind {
         ProviderKind::Gitlab
     }
@@ -1922,7 +1919,7 @@ mod tests {
 
     #[test]
     fn reply_to_review_comment_posts_into_the_note_discussion() {
-        use crate::provider::Provider as _;
+        use crate::provider::GitProvider as _;
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");
@@ -2020,7 +2017,7 @@ mod tests {
 
     #[test]
     fn a_range_comment_sends_a_line_range() {
-        use crate::provider::Provider as _;
+        use crate::provider::GitProvider as _;
         use std::io::{Read as _, Write as _};
         use std::net::TcpListener;
         let listener = TcpListener::bind("127.0.0.1:0").expect("bind");

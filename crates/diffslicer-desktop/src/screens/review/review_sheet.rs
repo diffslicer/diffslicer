@@ -43,9 +43,9 @@ use gpui_kit::{
     prelude::*,
 };
 
-use diffslicer_core::{
-    SplitChunk,
-    github::{PullRequestReview, ReviewCommentSide, ReviewThread, ThreadComment},
+use diffslicer_core::SplitChunk;
+use diffslicer_git_providers::github::{
+    PullRequestReview, ReviewCommentSide, ReviewThread, ThreadComment,
 };
 
 use crate::{
@@ -329,7 +329,7 @@ struct SheetSnapshot {
     edit_parent: Option<u64>,
     edit_input: Option<Entity<CommentInput>>,
     /// The session's forge, for the authors' profile links.
-    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_kind: Option<diffslicer_git_providers::provider::ProviderKind>,
     provider_host: Option<String>,
 }
 
@@ -914,14 +914,14 @@ fn review_sheet_builder(
 mod tests {
     use super::*;
     use crate::screens::review::SidebarSection;
-    use diffslicer_core::github::{
+    use diffslicer_git_providers::github::{
         PullRequestReview, ReviewCommentSide, ReviewState, ReviewThread,
     };
 
     /// A review for the messages tests: the ID and its comments.
     fn review(
         id: u64,
-        comments: Vec<diffslicer_core::github::ReviewThreadComment>,
+        comments: Vec<diffslicer_git_providers::github::ReviewThreadComment>,
     ) -> PullRequestReview {
         PullRequestReview {
             id,
@@ -935,8 +935,8 @@ mod tests {
     }
 
     /// A review comment riding the review.
-    fn comment(id: u64) -> diffslicer_core::github::ReviewThreadComment {
-        diffslicer_core::github::ReviewThreadComment {
+    fn comment(id: u64) -> diffslicer_git_providers::github::ReviewThreadComment {
+        diffslicer_git_providers::github::ReviewThreadComment {
             id,
             author: format!("author_{id}"),
             avatar_url: None,
@@ -1248,8 +1248,8 @@ mod tests {
     fn anchored_comment(
         id: u64,
         line: Option<u32>,
-    ) -> diffslicer_core::github::ReviewThreadComment {
-        diffslicer_core::github::ReviewThreadComment {
+    ) -> diffslicer_git_providers::github::ReviewThreadComment {
+        diffslicer_git_providers::github::ReviewThreadComment {
             id,
             author: format!("author_{id}"),
             avatar_url: None,

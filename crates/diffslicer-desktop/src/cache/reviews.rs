@@ -17,7 +17,7 @@
 
 use std::path::{Path, PathBuf};
 
-use diffslicer_core::github::PullRequestReview;
+use diffslicer_git_providers::github::PullRequestReview;
 use serde::{Deserialize, Serialize};
 
 use crate::cache;
@@ -83,7 +83,7 @@ mod tests {
             id: 80,
             author: "octo".to_owned(),
             avatar_url: None,
-            state: diffslicer_core::github::ReviewState::Approved,
+            state: diffslicer_git_providers::github::ReviewState::Approved,
             body: "Looks good to me.".to_owned(),
             submitted_at: Some("2026-12-01T10:00:00Z".to_owned()),
             comments: Vec::new(),

@@ -30,7 +30,7 @@ use gpui_kit::{
     prelude::*,
 };
 
-use diffslicer_core::github::PullRequestDiscussion;
+use diffslicer_git_providers::github::PullRequestDiscussion;
 
 use crate::{
     entity,
@@ -123,7 +123,7 @@ struct OverviewSnapshot {
     reviewer_login: Option<String>,
     edit_parent: Option<u64>,
     edit_input: Option<Entity<CommentInput>>,
-    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_kind: Option<diffslicer_git_providers::provider::ProviderKind>,
     provider_host: Option<String>,
 }
 
@@ -220,7 +220,7 @@ fn overview_content(
     details_open: &HashMap<String, bool>,
     controls: &OverviewControls<'_>,
     weak: &WeakEntity<ReviewScreen>,
-    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_kind: Option<diffslicer_git_providers::provider::ProviderKind>,
     provider_host: Option<&str>,
     cx: &App,
 ) -> gpui_kit::AnyElement {
@@ -346,7 +346,7 @@ struct OverviewMessage<'a> {
     /// the comments, which GitHub never carries blank.
     empty_note: Option<&'a str>,
     /// The session's forge, for the author's profile link.
-    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_kind: Option<diffslicer_git_providers::provider::ProviderKind>,
     provider_host: Option<&'a str>,
 }
 
@@ -444,7 +444,7 @@ fn overview_author_line(
     avatar_url: Option<&str>,
     created_at: &str,
     copy: Option<gpui_kit::AnyElement>,
-    provider_kind: Option<diffslicer_core::provider::ProviderKind>,
+    provider_kind: Option<diffslicer_git_providers::provider::ProviderKind>,
     provider_host: Option<&str>,
     cx: &App,
 ) -> gpui_kit::Div {
@@ -597,7 +597,7 @@ mod tests {
 
     use std::{cell::RefCell, rc::Rc};
 
-    use diffslicer_core::github::PullRequestComment;
+    use diffslicer_git_providers::github::PullRequestComment;
     use gpui_kit::{Modifiers, base::Root};
 
     #[test]

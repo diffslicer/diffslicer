@@ -28,7 +28,7 @@
 //! resolve-only changes are silent: the diff weighs comments and
 //! reviews, nothing else.
 
-use diffslicer_core::github::{PullRequestReview, ReviewCommentSide, ThreadComment};
+use diffslicer_git_providers::github::{PullRequestReview, ReviewCommentSide, ThreadComment};
 use gpui_kit::{
     AppContext as _, Context, Focusable as _, WeakEntity, Window,
     component::{
@@ -213,7 +213,7 @@ impl ReviewScreen {
     /// toasts ride.
     fn on_threads_landed(
         &mut self,
-        threads: Vec<diffslicer_core::github::ReviewThread>,
+        threads: Vec<diffslicer_git_providers::github::ReviewThread>,
         cx: &mut Context<Self>,
     ) {
         let news = self
@@ -383,8 +383,8 @@ impl ReviewScreen {
             format!("{} ", review.author)
         };
         let verdict = match review.state {
-            diffslicer_core::github::ReviewState::Approved => "approved",
-            diffslicer_core::github::ReviewState::ChangesRequested => "requested changes",
+            diffslicer_git_providers::github::ReviewState::Approved => "approved",
+            diffslicer_git_providers::github::ReviewState::ChangesRequested => "requested changes",
             _ => "commented",
         };
         crate::app::toast(

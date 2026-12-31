@@ -105,7 +105,7 @@ pub fn update_available(latest: &str, release_url: &str) -> Notification {
             .ghost()
             .label("View release")
             .on_click(move |_, _, _| {
-                diffslicer_git_providers::github_auth::open_browser(&url);
+                crate::github_auth::open_browser(&url);
             })
     })
 }

@@ -82,13 +82,13 @@ fn host_key(host: &str) -> String {
 /// where the platform offers none. The test build stands none, so
 /// a test never reads or writes the machine's own sign-ins.
 #[must_use]
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 fn config_dir() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("diffslicer"))
 }
 
 #[must_use]
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 const fn config_dir() -> Option<PathBuf> {
     None
 }

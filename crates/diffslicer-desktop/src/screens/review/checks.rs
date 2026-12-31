@@ -45,7 +45,7 @@
 //! row carrying a page opens it in the browser, and a running Actions
 //! row stands inert.
 
-use diffslicer_core::github::{CheckRun, PendingWorkflowRun};
+use diffslicer_git_providers::github::{CheckRun, PendingWorkflowRun};
 use gpui_kit::{
     Context, Hsla, InteractiveElement as _, WeakEntity,
     component::{

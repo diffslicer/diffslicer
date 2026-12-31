@@ -1,33 +1,31 @@
-//! The GitLab sign-in: the OAuth device flow's driver and the
-//! token store. The config file holds no credential — what the
-//! flow issues stands in its own file under the config directory,
-//! read back at every merge-request fetch.
+//! The GitHub sign-in: the OAuth device flow's driver and the token
+//! store. The config file holds no credential — what the flow issues
+//! stands in its own file under the config directory, read back at
+//! every pull-request fetch.
 //!
-//! The flow itself lives in [`diffslicer_core::gitlab`]; this module
-//! owns the shape around it: the thread the poll runs on (the UI
-//! thread never blocks on it, and the review worker's queue stays
-//! free), the events the Settings page drains off the channel, and
-//! the on-disk store — access token, the refresh companion, the
-//! expiry, and the login the page greets by.
+//! The flow itself lives in [`diffslicer_git_providers::github`]; this module owns
+//! the shape around it: the thread the poll runs on (the UI thread
+//! never blocks on it, and the review worker's queue stays free), the
+//! events the Settings page drains off the channel, and the on-disk
+//! store — access token, the refresh companion, the expiry, and the
+//! login the page greets by.
 
 use std::fs;
 use std::io::{self, Write as _};
 use std::path::{Path, PathBuf};
+use std::process::Command;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use diffslicer_core::{
-    DiffslicerResult,
-    gitlab::{self, DeviceToken, GitlabClient},
-    provider::Provider as _,
-};
+use diffslicer_core::DiffslicerResult;
+use diffslicer_git_providers::github::{self, DeviceToken, GithubUser};
+
 use futures::channel::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use secrecy::{ExposeSecret as _, SecretString};
 use serde::Serialize as _;
 
 /// The store file's name under the config directory — beside the
-/// GitHub token file, deliberately not touching the config file.
-#[cfg(any(test, not(feature = "test-support")))]
-const TOKEN_FILE: &str = "gitlab_token.json";
+/// config file itself, which it deliberately does not touch.
+const TOKEN_FILE: &str = "github_token.json";
 
 /// How far ahead of the expiry a stale token refreshes: a fetch that
 /// lands mid-expiry would fail where a moment's patience would have
@@ -38,7 +36,7 @@ pub const REFRESH_MARGIN_SECS: i64 = 60;
 /// channel the page drains.
 #[derive(Debug)]
 pub enum SignInEvent {
-    /// GitLab issued the codes: the page shows the user code at the
+    /// GitHub issued the codes: the page shows the user code at the
     /// verification URI while the poll runs.
     Prompt {
         user_code: String,
@@ -46,28 +44,25 @@ pub enum SignInEvent {
     },
     /// The attempt ended — the stored sign-in, or the reason there is
     /// none.
-    Finished(Result<GitlabAuth, String>),
+    Finished(Result<GithubAuth, String>),
 }
 
-/// The stored GitLab sign-in: what the device flow issued, as the
+/// The stored GitHub sign-in: what the device flow issued, as the
 /// store file carries it. The secrets' serialization is explicit —
 /// secrecy blocks the derive on purpose, and this store is the one
-/// place the credential leaves memory by design (locked to the
-/// owner on unix).
+/// place the credential leaves memory by design (locked to the owner
+/// on unix).
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub struct GitlabAuth {
-    /// The API credential the merge-request list rides.
+pub struct GithubAuth {
+    /// The API credential the pull-request list rides.
     #[serde(serialize_with = "serialize_secret")]
     pub access_token: SecretString,
-    /// The companion the device flow rotates when the application
-    /// issues one — `None` when it issues none, which never rotates
-    /// one. `#[serde(default)]` stands a store written for a pasted
-    /// token up without it.
-    #[serde(default, serialize_with = "serialize_optional_secret")]
+    /// The companion the device flow rotates — `None` for a
+    /// non-expiring token, which never carries one.
+    #[serde(serialize_with = "serialize_optional_secret")]
     pub refresh_token: Option<SecretString>,
     /// When the access token expires, in Unix seconds — `None` for a
     /// non-expiring token.
-    #[serde(default)]
     pub expires_at: Option<i64>,
     /// The signed-in account's login, as the API reported it at
     /// sign-in — the Settings page greets by it.
@@ -79,9 +74,9 @@ pub struct GitlabAuth {
     #[serde(default)]
     pub avatar_url: Option<String>,
     /// The API root this sign-in speaks to — `None` for the
-    /// preconfigured `gitlab.com` instance (the device flow's only
-    /// home); a self-hosted instance's root rides here, so a pasted
-    /// personal access token knows which API it belongs to.
+    /// preconfigured `github.com` instance (the device flow's only
+    /// home); a GitHub Enterprise instance's root rides here, so a
+    /// pasted personal access token knows which API it belongs to.
     /// `#[serde(default)]` stands stores written before the field
     /// existed up as the default instance's.
     #[serde(default)]
@@ -112,7 +107,7 @@ fn serialize_optional_secret<S: serde::Serializer>(
     }
 }
 
-impl GitlabAuth {
+impl GithubAuth {
     /// Whether the access token has expired — or will within the
     /// refresh margin — at `now_unix`: the fetch refreshes ahead of
     /// the expiry rather than dying on it.
@@ -122,12 +117,9 @@ impl GitlabAuth {
             .is_some_and(|expires_at| now_unix + REFRESH_MARGIN_SECS >= expires_at)
     }
 
-    /// The pair as the device flow issued it, the expiry computed
-    /// from its lifetime and the account's face attached.
-    fn from_token(
-        token: DeviceToken,
-        user: Option<diffslicer_core::provider::ProviderUser>,
-    ) -> Self {
+    /// The pair as the device flow issued it, the expiry computed from
+    /// its lifetime and the account's face attached.
+    fn from_token(token: DeviceToken, user: Option<GithubUser>) -> Self {
         let now_unix = unix_now();
         Self {
             access_token: token.access_token,
@@ -140,16 +132,16 @@ impl GitlabAuth {
                 .map(|user| user.login.trim().to_owned())
                 .filter(|login| !login.is_empty()),
             avatar_url: user.and_then(|user| user.avatar_url),
-            // The device flow signs in only to gitlab.com.
+            // The device flow signs in only to github.com.
             base_url: None,
         }
     }
 }
 
 /// The file stem for `host`: lowercased, every non-alphanumeric
-/// character folded to `_`, so `gl.example.com:8443` and
-/// `gl_example_com_8443` can never collide with another host.
-#[cfg(all(not(test), not(feature = "test-support")))]
+/// character folded to `_`, so `gh.example.com:8443` and
+/// `gh_example_com_8443` can never collide with another host.
+#[cfg(not(test))]
 fn host_key(host: &str) -> String {
     host.chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '_' })
@@ -157,22 +149,22 @@ fn host_key(host: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// The per-instance store file for `host` — `gitlab_token_<host>.json`
-/// beside the default instance's `gitlab_token.json`. `None` where no
+/// The per-instance store file for `host` — `github_token_<host>.json`
+/// beside the default instance's `github_token.json`. `None` where no
 /// config directory stands (the test build stands none).
 #[must_use]
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 pub fn path_for_host(host: &str) -> Option<PathBuf> {
     dirs::config_dir().map(|dir| {
         dir.join("diffslicer")
-            .join(format!("gitlab_token_{}.json", host_key(host)))
+            .join(format!("github_token_{}.json", host_key(host)))
     })
 }
 
 /// The test build's stand-in: no store stands, so no sign-in is ever
 /// read — the note on the real path carries the why.
 #[must_use]
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub const fn path_for_host(_host: &str) -> Option<PathBuf> {
     None
 }
@@ -180,14 +172,14 @@ pub const fn path_for_host(_host: &str) -> Option<PathBuf> {
 /// Whether `host` is the preconfigured instance's host.
 #[must_use]
 pub const fn is_default_host(host: &str) -> bool {
-    host.eq_ignore_ascii_case("gitlab.com")
+    host.eq_ignore_ascii_case("github.com")
 }
 
 /// The stored sign-in for `host` — the per-instance file, or the
-/// default instance's legacy file for `gitlab.com`. `None` when
+/// default instance's legacy file for `github.com`. `None` when
 /// nothing readable stands.
 #[must_use]
-pub fn load_for_host(host: &str) -> Option<GitlabAuth> {
+pub fn load_for_host(host: &str) -> Option<GithubAuth> {
     if is_default_host(host)
         && let Some(auth) = load()
     {
@@ -198,7 +190,7 @@ pub fn load_for_host(host: &str) -> Option<GitlabAuth> {
 
 /// Store `auth` for `host` — the default instance's legacy file, or
 /// the per-instance one.
-pub fn store_for_host(host: &str, auth: &GitlabAuth) {
+pub fn store_for_host(host: &str, auth: &GithubAuth) {
     if is_default_host(host) {
         store(auth);
     } else {
@@ -229,16 +221,15 @@ pub fn unix_now() -> i64 {
 // The store
 // ----------------------------------------------------------------------
 
-/// The store file: `gitlab_token.json` under the config directory —
+/// The store file: `github_token.json` under the config directory —
 /// `None` where the platform offers no config directory.
 ///
 /// The test build stands no store: the machine's own sign-in is never
-/// read, written, or cleared from a test. Every GitLab job fails at
-/// the auth read — before any network — so no test spends the
-/// developer's rate limits, whatever stands in the real config
-/// directory.
+/// read, written, or cleared from a test. Every GitHub job fails at the
+/// auth read — before any network — so no test spends the developer's
+/// rate limits, whatever stands in the real config directory.
 #[must_use]
-#[cfg(all(not(test), not(feature = "test-support")))]
+#[cfg(not(test))]
 pub fn default_path() -> Option<PathBuf> {
     dirs::config_dir().map(|dir| dir.join("diffslicer").join(TOKEN_FILE))
 }
@@ -246,7 +237,7 @@ pub fn default_path() -> Option<PathBuf> {
 /// The test build's stand-in: no store stands, so no sign-in is ever
 /// read — the note on the real path carries the why.
 #[must_use]
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 pub const fn default_path() -> Option<PathBuf> {
     None
 }
@@ -255,22 +246,22 @@ pub const fn default_path() -> Option<PathBuf> {
 /// does not parse — a corrupt store is a missing one: the user signs
 /// in again.
 #[must_use]
-pub fn load() -> Option<GitlabAuth> {
+pub fn load() -> Option<GithubAuth> {
     load_at(default_path().as_deref())
 }
 
 /// [`load`] at `path` — `None` when no path stands (the platform has
 /// no config directory) or the file holds nothing readable.
 #[must_use]
-pub fn load_at(path: Option<&Path>) -> Option<GitlabAuth> {
+pub fn load_at(path: Option<&Path>) -> Option<GithubAuth> {
     let raw = fs::read_to_string(path?).ok()?;
-    serde_json::from_str::<GitlabAuth>(&raw).ok()
+    serde_json::from_str::<GithubAuth>(&raw).ok()
 }
 
 /// Store `auth`, replacing whatever stood. Best effort by contract: a
 /// failure is logged, never raised — the sign-in stands in memory
 /// either way.
-pub fn store(auth: &GitlabAuth) {
+pub fn store(auth: &GithubAuth) {
     store_at(default_path().as_deref(), auth);
 }
 
@@ -279,7 +270,7 @@ pub fn store(auth: &GitlabAuth) {
 /// leaves a truncated credential behind), and on unix the file locked
 /// to its owner alone. A missing path (no config directory) keeps
 /// nothing.
-pub fn store_at(path: Option<&Path>, auth: &GitlabAuth) {
+pub fn store_at(path: Option<&Path>, auth: &GithubAuth) {
     let Some(path) = path else {
         return;
     };
@@ -287,17 +278,17 @@ pub fn store_at(path: Option<&Path>, auth: &GitlabAuth) {
         .parent()
         .filter(|parent| !parent.as_os_str().is_empty())
     else {
-        tracing::warn!("the GitLab token path has no parent directory");
+        tracing::warn!("the GitHub token path has no parent directory");
         return;
     };
     if let Err(err) = fs::create_dir_all(dir) {
-        tracing::warn!("the GitLab token directory could not be created: {err}",);
+        tracing::warn!("the GitHub token directory could not be created: {err}",);
         return;
     }
     let raw = match serde_json::to_string_pretty(auth) {
         Ok(raw) => raw,
         Err(err) => {
-            tracing::warn!("the GitLab sign-in could not be serialized: {err}");
+            tracing::warn!("the GitHub sign-in could not be serialized: {err}");
             return;
         }
     };
@@ -305,20 +296,20 @@ pub fn store_at(path: Option<&Path>, auth: &GitlabAuth) {
         Ok(tmp) => tmp,
         Err(err) => {
             tracing::warn!(
-                "the GitLab token temp file could not be created in {}: {err}",
+                "the GitHub token temp file could not be created in {}: {err}",
                 dir.display()
             );
             return;
         }
     };
     if let Err(err) = tmp.write_all(raw.as_bytes()) {
-        tracing::warn!("the GitLab token temp file could not be written: {err}");
+        tracing::warn!("the GitHub token temp file could not be written: {err}");
         return;
     }
     #[cfg(unix)]
     lock_to_owner(tmp.path());
     if let Err(err) = fs::rename(tmp.path(), path) {
-        tracing::warn!("the GitLab token file could not be replaced: {err}");
+        tracing::warn!("the GitHub token file could not be replaced: {err}");
     }
 }
 
@@ -328,7 +319,7 @@ pub fn store_at(path: Option<&Path>, auth: &GitlabAuth) {
 fn lock_to_owner(path: &Path) {
     use std::os::unix::fs::PermissionsExt as _;
     if let Err(err) = fs::set_permissions(path, fs::Permissions::from_mode(0o600)) {
-        tracing::warn!("the GitLab token file's permissions could not be set: {err}",);
+        tracing::warn!("the GitHub token file's permissions could not be set: {err}",);
     }
 }
 
@@ -345,11 +336,11 @@ pub fn clear_at(path: Option<&Path>) {
         return;
     };
     match fs::remove_file(path) {
-        Ok(()) => tracing::info!("the GitLab sign-in is forgotten"),
+        Ok(()) => tracing::info!("the GitHub sign-in is forgotten"),
         // A missing file is the common case: nothing ever stood.
         Err(err) if err.kind() == io::ErrorKind::NotFound => {}
         Err(err) => {
-            tracing::warn!("the GitLab token file could not be removed: {err}");
+            tracing::warn!("the GitHub token file could not be removed: {err}");
         }
     }
 }
@@ -359,21 +350,21 @@ pub fn clear_at(path: Option<&Path>) {
 // ----------------------------------------------------------------------
 
 /// Start a sign-in attempt: the device flow runs on its own thread —
-/// the poll can run for the codes' whole lifetime and neither the UI
-/// thread nor the review worker ever blocks on it — and its answers
-/// ride the returned channel out to the page that started it. The
-/// channel ends when the attempt does; a dropped receiver ends the
-/// thread with it.
+/// the poll can run for the codes' whole lifetime (GitHub's default:
+/// fifteen minutes) and neither the UI thread nor the review worker
+/// ever blocks on it — and its answers ride the returned channel out
+/// to the page that started it. The channel ends when the attempt
+/// does; a dropped receiver ends the thread with it.
 /// # Panics
 ///
-/// Panics if the GitLab sign-in thread cannot spawn.
+/// Panics if the GitHub sign-in thread cannot spawn.
 #[must_use]
 pub fn start_sign_in() -> UnboundedReceiver<SignInEvent> {
     let (tx, rx) = mpsc::unbounded();
     std::thread::Builder::new()
-        .name("diffslicer-gitlab-signin".to_owned())
+        .name("diffslicer-github-signin".to_owned())
         .spawn(move || run_sign_in(&tx))
-        .expect("the GitLab sign-in thread spawns");
+        .expect("the GitHub sign-in thread spawns");
     rx
 }
 
@@ -384,7 +375,7 @@ pub fn start_sign_in() -> UnboundedReceiver<SignInEvent> {
 fn run_sign_in(tx: &UnboundedSender<SignInEvent>) {
     let Some(runtime) = sign_in_runtime() else {
         let _ = tx.unbounded_send(SignInEvent::Finished(Err(
-            "the GitLab sign-in cannot start its runtime".to_owned(),
+            "the GitHub sign-in cannot start its runtime".to_owned(),
         )));
         return;
     };
@@ -403,28 +394,28 @@ fn run_sign_in(tx: &UnboundedSender<SignInEvent>) {
 /// The codes' request — the flow's first wire, and its door: with no
 /// codes standing the browser never opens and the token never polls,
 /// and the refusal rides the caller's `?` out as any failed flow's
-/// would. The test build refuses it here: no test spends GitLab's
+/// would. The test build refuses it here: no test spends GitHub's
 /// rate limits, and no test opens the developer's browser.
-#[cfg(any(test, feature = "test-support"))]
+#[cfg(test)]
 #[allow(clippy::unused_async)] // the refusal stands in for the real call's await
-async fn request_codes() -> DiffslicerResult<gitlab::DeviceCode> {
-    Err(diffslicer_core::DiffslicerError::Provider(
-        "the test build refuses the GitLab sign-in — every wire stands behind the guard".to_owned(),
+async fn request_codes() -> DiffslicerResult<github::DeviceCode> {
+    Err(diffslicer_core::DiffslicerError::GitHub(
+        "the test build refuses the GitHub sign-in — every wire stands behind the guard".to_owned(),
     ))
 }
 
-/// The real codes' request: GitLab's device endpoint, as the flow
+/// The real codes' request: GitHub's device endpoint, as the flow
 /// asks it.
-#[cfg(all(not(test), not(feature = "test-support")))]
-async fn request_codes() -> DiffslicerResult<gitlab::DeviceCode> {
-    gitlab::request_device_code(gitlab::DEFAULT_CLIENT_ID, gitlab::DEVICE_FLOW_SCOPE).await
+#[cfg(not(test))]
+async fn request_codes() -> DiffslicerResult<github::DeviceCode> {
+    github::request_device_code(github::DEFAULT_CLIENT_ID, github::DEVICE_FLOW_SCOPE).await
 }
 
 /// The flow itself: request the codes, hand the prompt out, open the
 /// browser, poll until the reviewer acts, and name the account the
 /// token belongs to — best effort, a token that cannot name its
 /// account is still a token.
-async fn sign_in(tx: UnboundedSender<SignInEvent>) -> DiffslicerResult<GitlabAuth> {
+async fn sign_in(tx: UnboundedSender<SignInEvent>) -> DiffslicerResult<GithubAuth> {
     let code = request_codes().await?;
     // The prompt rides the channel before the browser opens: the page
     // shows the code even when the browser never lands.
@@ -432,29 +423,20 @@ async fn sign_in(tx: UnboundedSender<SignInEvent>) -> DiffslicerResult<GitlabAut
         user_code: code.user_code.clone(),
         verification_uri: code.verification_uri.clone(),
     });
-    // The complete URI pre-fills the code; the bare one stands behind
-    // it when GitLab sends none.
-    crate::github_auth::open_browser(
-        code.verification_uri_complete
-            .as_deref()
-            .unwrap_or(&code.verification_uri),
-    );
+    open_browser(&code.verification_uri);
     let deadline = std::time::Instant::now() + code.expires_in;
-    let token = gitlab::await_device_authorization(
-        gitlab::DEFAULT_CLIENT_ID,
+    let token = github::await_device_authorization(
+        github::DEFAULT_CLIENT_ID,
         &code.device_code,
         code.interval,
         deadline,
     )
     .await?;
-    // Best-effort, like GitHub's: a token that cannot name its
-    // account is still a token.
-    let user = match GitlabClient::try_new(token.access_token.clone()) {
-        Ok(client) => client.current_user().await.ok(),
-        Err(_) => None,
-    }
-    .filter(|user| !user.login.is_empty());
-    Ok(GitlabAuth::from_token(token, user))
+    let user = github::fetch_user(&token.access_token)
+        .await
+        .ok()
+        .filter(|user| !user.login.is_empty());
+    Ok(GithubAuth::from_token(token, user))
 }
 
 /// A current-thread runtime with every driver for the sign-in thread —
@@ -466,20 +448,49 @@ fn sign_in_runtime() -> Option<tokio::runtime::Runtime> {
     {
         Ok(runtime) => Some(runtime),
         Err(err) => {
-            tracing::error!("the GitLab sign-in cannot start its runtime: {err}");
+            tracing::error!("the GitHub sign-in cannot start its runtime: {err}");
             None
         }
     }
+}
+
+/// Open `url` in the system browser — best-effort: the page already
+/// shows the URI and the code, so a failed open costs the user a copy
+/// and a paste, nothing more. The update toast's release-page action
+/// rides it too.
+pub fn open_browser(url: &str) {
+    if let Err(err) = try_open_browser(url) {
+        tracing::warn!("the verification page `{url}` could not be opened: {err}");
+    }
+}
+
+/// The platform's opener: `open` on macOS, `xdg-open` on the rest of
+/// unix, `cmd /C start` on windows.
+fn try_open_browser(url: &str) -> io::Result<()> {
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("open").arg(url).spawn()?;
+    }
+    #[cfg(all(unix, not(target_os = "macos")))]
+    {
+        Command::new("xdg-open").arg(url).spawn()?;
+    }
+    #[cfg(windows)]
+    {
+        // The empty argument is `start`'s window title.
+        Command::new("cmd").args(["/C", "start", "", url]).spawn()?;
+    }
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn auth(login: Option<&str>) -> GitlabAuth {
-        GitlabAuth {
-            access_token: SecretString::from("glpat_test"),
-            refresh_token: Some(SecretString::from("ref_test")),
+    fn auth(login: Option<&str>) -> GithubAuth {
+        GithubAuth {
+            access_token: SecretString::from("gho_test"),
+            refresh_token: Some(SecretString::from("ghr_test")),
             expires_at: Some(1000),
             login: login.map(str::to_owned),
             avatar_url: None,
@@ -496,19 +507,19 @@ mod tests {
             "nothing stands yet"
         );
 
-        store_at(Some(path.as_path()), &auth(Some("alice")));
+        store_at(Some(path.as_path()), &auth(Some("octocat")));
 
         let loaded = load_at(Some(path.as_path())).expect("the sign-in loads");
-        assert_eq!(loaded.access_token.expose_secret(), "glpat_test");
+        assert_eq!(loaded.access_token.expose_secret(), "gho_test");
         assert_eq!(
             loaded
                 .refresh_token
                 .as_ref()
                 .map(SecretString::expose_secret),
-            Some("ref_test")
+            Some("ghr_test")
         );
         assert_eq!(loaded.expires_at, Some(1000));
-        assert_eq!(loaded.login.as_deref(), Some("alice"));
+        assert_eq!(loaded.login.as_deref(), Some("octocat"));
         // One file per store: the token stands under its own name.
         assert!(path.exists());
     }
@@ -531,8 +542,7 @@ mod tests {
         store_at(Some(path.as_path()), &auth(None));
         clear_at(Some(path.as_path()));
         assert!(!path.exists());
-        // A second clear: the file is already gone — a missing file
-        // is the common case: nothing ever stood.
+        // A second clear: the file is already gone — no failure.
         clear_at(Some(path.as_path()));
         // No path at all: a no-op that does not panic.
         clear_at(None);
@@ -550,7 +560,7 @@ mod tests {
         // Past it: stale beyond argument.
         assert!(expiring.needs_refresh(2000));
         // A non-expiring token never refreshes.
-        let endless = GitlabAuth {
+        let endless = GithubAuth {
             expires_at: None,
             ..auth(None)
         };
@@ -560,37 +570,34 @@ mod tests {
     #[test]
     fn the_token_pair_computes_its_expiry() {
         let now = unix_now();
-        let stored = GitlabAuth::from_token(
+        let auth = GithubAuth::from_token(
             DeviceToken {
-                access_token: SecretString::from("tok_short"),
-                refresh_token: Some(SecretString::from("ref_long")),
-                expires_in: Some(7200),
+                access_token: SecretString::from("gho_short"),
+                refresh_token: Some(SecretString::from("ghr_long")),
+                expires_in: Some(28800),
             },
-            Some(diffslicer_core::provider::ProviderUser {
-                login: "alice".to_owned(),
-                avatar_url: Some("https://example.com/a.png".to_owned()),
+            Some(GithubUser {
+                login: "octocat".to_owned(),
+                avatar_url: Some("https://avatars.githubusercontent.com/u/1?v=4".to_owned()),
             }),
         );
-        assert_eq!(stored.access_token.expose_secret(), "tok_short");
+        assert_eq!(auth.access_token.expose_secret(), "gho_short");
         assert_eq!(
-            stored
-                .refresh_token
-                .as_ref()
-                .map(SecretString::expose_secret),
-            Some("ref_long")
+            auth.refresh_token.as_ref().map(SecretString::expose_secret),
+            Some("ghr_long")
         );
-        let expires_at = stored.expires_at.expect("an expiry");
-        assert!(expires_at >= now + 7200, "the lifetime stands ahead");
+        let expires_at = auth.expires_at.expect("an expiry");
+        assert!(expires_at >= now + 28800, "the lifetime stands ahead");
         // The account's face rides along: the login and the avatar.
-        assert_eq!(stored.login.as_deref(), Some("alice"));
+        assert_eq!(auth.login.as_deref(), Some("octocat"));
         assert_eq!(
-            stored.avatar_url.as_deref(),
-            Some("https://example.com/a.png")
+            auth.avatar_url.as_deref(),
+            Some("https://avatars.githubusercontent.com/u/1?v=4")
         );
         // A token that cannot name its account carries no face at all.
-        let endless = GitlabAuth::from_token(
+        let endless = GithubAuth::from_token(
             DeviceToken {
-                access_token: SecretString::from("tok_endless"),
+                access_token: SecretString::from("gho_endless"),
                 refresh_token: None,
                 expires_in: None,
             },
@@ -602,17 +609,18 @@ mod tests {
     }
 
     #[test]
-    fn a_store_written_before_the_refresh_fields_reads_back() {
-        // The refresh fields joined the store additively: a file
-        // written for a pasted token — no such keys — reads back
-        // with none standing in.
+    fn a_store_written_before_the_avatar_field_reads_back() {
+        // The avatar field joined the store additively: a file written
+        // before it — no such key — reads back with none standing in.
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join(TOKEN_FILE);
-        fs::write(&path, r#"{"access_token":"glpat_old","login":"alice"}"#).expect("writes");
+        fs::write(
+            &path,
+            r#"{"access_token":"gho_old","refresh_token":null,"expires_at":null,"login":"octocat"}"#,
+        )
+        .expect("writes");
         let loaded = load_at(Some(path.as_path())).expect("the old store loads");
-        assert_eq!(loaded.login.as_deref(), Some("alice"));
-        assert!(loaded.refresh_token.is_none());
-        assert_eq!(loaded.expires_at, None);
+        assert_eq!(loaded.login.as_deref(), Some("octocat"));
         assert_eq!(loaded.avatar_url, None);
     }
 }
