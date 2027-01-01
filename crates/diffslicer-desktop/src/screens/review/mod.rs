@@ -823,6 +823,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .map(|(ix, diff)| SplitChunk {
+                        kind: diffslicer_core::ChunkKind::Model,
                         title: format!("chunk {ix}"),
                         diff: diff.clone(),
                         diff_without_tests: String::new(),
@@ -1503,6 +1504,7 @@ mod tests {
         // comment spoke to changed — the verdict follows.
         screen.update(cx, |screen, cx| {
             screen.diff_view.set_chunks(Some(vec![SplitChunk {
+                kind: diffslicer_core::ChunkKind::Model,
                 title: "chunk 0".to_owned(),
                 diff: chunk_display::fixtures::chunk_patch(10, "TEN2"),
                 diff_without_tests: String::new(),
@@ -1568,6 +1570,7 @@ mod tests {
         screen.update(cx, |screen, cx| {
             screen.diff_view.set_chunks(Some(vec![
                 SplitChunk {
+                    kind: diffslicer_core::ChunkKind::Model,
                     title: "chunk 0".to_owned(),
                     diff: chunk_display::fixtures::chunk_patch(10, "TEN"),
                     diff_without_tests: String::new(),
@@ -1576,6 +1579,7 @@ mod tests {
                     test_hunks: Vec::new(),
                 },
                 SplitChunk {
+                    kind: diffslicer_core::ChunkKind::Model,
                     title: "chunk 1".to_owned(),
                     diff: chunk_display::fixtures::chunk_patch(100, "HUNDRED2"),
                     diff_without_tests: String::new(),
@@ -2377,6 +2381,7 @@ mod tests {
                     .iter()
                     .enumerate()
                     .map(|(ix, diff)| SplitChunk {
+                        kind: diffslicer_core::ChunkKind::Model,
                         title: format!("chunk {ix}"),
                         diff: diff.clone(),
                         diff_without_tests: String::new(),
@@ -2460,6 +2465,7 @@ mod tests {
     fn the_regen_dialog_opens_on_the_configured_context_mode(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
         let chunks = [SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: "chunk 0".to_owned(),
             diff: file_chunk("a.txt", "NEW_A"),
             diff_without_tests: String::new(),
@@ -2500,6 +2506,7 @@ mod tests {
     fn the_regen_dialog_switches_the_context_mode_for_one_split(cx: &mut gpui_kit::TestAppContext) {
         cx.update(gpui_kit::init);
         let chunks = [SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: "chunk 0".to_owned(),
             diff: file_chunk("a.txt", "NEW_A"),
             diff_without_tests: String::new(),
@@ -2647,6 +2654,7 @@ mod tests {
         let a_section = "diff --git a/a.txt b/a.txt\n--- a/a.txt\n+++ b/a.txt\n@@ -1,3 +1,3 @@\n line 1\n-line 2\n+TEST\n line 3\n";
         let b_section = "diff --git a/b.txt b/b.txt\n--- a/b.txt\n+++ b/b.txt\n@@ -1,3 +1,3 @@\n line 1\n-line 2\n+PROD\n line 3\n";
         let chunks = vec![SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: "chunk 0".to_owned(),
             diff: format!("{a_section}{b_section}"),
             diff_without_tests: b_section.to_owned(),
@@ -2690,6 +2698,7 @@ mod tests {
         let t_section = "diff --git a/t.txt b/t.txt\n--- a/t.txt\n+++ b/t.txt\n@@ -1,3 +1,3 @@\n line 1\n-line 2\n+TEST\n line 3\n";
         let p_section = "diff --git a/p.txt b/p.txt\n--- a/p.txt\n+++ b/p.txt\n@@ -1,3 +1,3 @@\n line 1\n-line 2\n+PROD\n line 3\n";
         let test_chunk = SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: "tests only".to_owned(),
             diff: t_section.to_owned(),
             diff_without_tests: String::new(),
@@ -2698,6 +2707,7 @@ mod tests {
             test_hunks: vec![0],
         };
         let prod_chunk = SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: "production".to_owned(),
             diff: p_section.to_owned(),
             diff_without_tests: String::new(),
@@ -2762,6 +2772,7 @@ mod tests {
         let api_section = "diff --git a/api.py b/api.py\n--- a/api.py\n+++ b/api.py\n@@ -1,10 +1,10 @@\n-old1\n+new1\n ctx2\n ctx3\n ctx4\n ctx5\n ctx6\n ctx7\n ctx8\n ctx9\n-old2\n+new2\n";
         let test_section = "diff --git a/test_api.py b/test_api.py\n--- a/test_api.py\n+++ b/test_api.py\n@@ -1,10 +1,10 @@\n-t_old1\n+n_new1\n ctx2\n ctx3\n ctx4\n ctx5\n ctx6\n ctx7\n ctx8\n ctx9\n-t_old2\n+n_new2\n";
         let chunk = SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: "api scheduler".to_owned(),
             diff: format!("{api_section}{test_section}"),
             diff_without_tests: api_section.to_owned(),
@@ -2819,6 +2830,7 @@ mod tests {
         // The split moves the line: the verdict lands, the tag follows.
         screen.update(cx, |screen, cx| {
             screen.diff_view.set_chunks(Some(vec![SplitChunk {
+                kind: diffslicer_core::ChunkKind::Model,
                 title: "chunk 0".to_owned(),
                 diff: chunk_display::fixtures::chunk_patch(10, "TEN2"),
                 diff_without_tests: String::new(),
@@ -4061,6 +4073,7 @@ mod tests {
         // its tag stand on.
         screen.update(cx, |screen, cx| {
             screen.diff_view.set_chunks(Some(vec![SplitChunk {
+                kind: diffslicer_core::ChunkKind::Model,
                 title: "chunk 0".to_owned(),
                 diff: chunk_display::fixtures::chunk_patch(10, "TEN2"),
                 diff_without_tests: String::new(),

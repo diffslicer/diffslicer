@@ -5,7 +5,7 @@ use std::{
 };
 
 use crate::{
-    LSPClient,
+    ChunkKind, LSPClient, SplitChunk,
     config::ContextMode,
     llm::GroupResponse,
     observer::{self, SplitEvent, SplitObserver},
@@ -1363,13 +1363,8 @@ impl DiffArranger {
     /// Render `stack` with the metadata the UI needs to drive the
     /// review: each chunk's title, its rendered diff, the Tests
     /// filter's sliced views of it, and the hunk ids it carries (and
-    /// which of those are test hunks). Mechanical chunks carry no
-    /// hunks and take the "Non-code changes" title.
-    pub fn structured(
-        &self,
-        stack: &[Chunk],
-        titles: &crate::PatchTitles,
-    ) -> Vec<crate::splitter::SplitChunk> {
+    /// which of those are test hunks). Mechanical chunks carry no hunks.
+    pub fn structured(&self, stack: &[Chunk]) -> Vec<SplitChunk> {
         self.render(stack)
             .into_iter()
             .zip(stack.iter())
@@ -1399,8 +1394,13 @@ impl DiffArranger {
                             self.render_group(test_hunks),
                         )
                     };
-                    crate::splitter::SplitChunk {
-                        title: title.as_ref().unwrap_or(&titles.unassigned).clone(),
+                    SplitChunk {
+                        kind: if title.is_some() {
+                            ChunkKind::Model
+                        } else {
+                            ChunkKind::Unassigned
+                        },
+                        title: title.clone().unwrap_or_default(),
                         diff,
                         diff_without_tests,
                         diff_only_tests,
@@ -1408,8 +1408,9 @@ impl DiffArranger {
                         test_hunks: test_hunks.iter().map(|id| id.0).collect(),
                     }
                 }
-                Chunk::Mechanical { .. } => crate::splitter::SplitChunk {
-                    title: titles.non_code.clone(),
+                Chunk::Mechanical { .. } => SplitChunk {
+                    kind: ChunkKind::NonCode,
+                    title: String::new(),
                     diff,
                     diff_without_tests: String::new(),
                     diff_only_tests: String::new(),
@@ -1627,7 +1628,9 @@ mod tests {
                 ],
             })
             .unwrap();
-        let chunks = arranger.structured(&stack, &crate::PatchTitles::default());
+        let chunks = arranger.structured(&stack);
+        assert_eq!(chunks[0].kind, ChunkKind::Model);
+        assert_eq!(chunks[0].title, "api");
 
         // The whole diff carries both code files, every edit marked —
         // two sections for four ids: the shape no positional slice

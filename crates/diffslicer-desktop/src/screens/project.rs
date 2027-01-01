@@ -2438,7 +2438,7 @@ mod tests {
         }
         let (_repo, screen, cx) = project_with_staged_changes(cx);
         cx.update(|window, cx| {
-            crate::i18n::apply("en", cx);
+            crate::i18n::apply("en-US", cx);
             screen.update(cx, |screen, cx| {
                 screen
                     .list
@@ -2450,7 +2450,7 @@ mod tests {
             });
         });
         cx.update(|_, cx| {
-            crate::i18n::apply("fr", cx);
+            crate::i18n::apply("fr-CA", cx);
             // Enter must be safe even before GPUI delivers LanguageChanged.
             assert!(!screen.update(cx, ProjectScreen::confirm_search));
         });

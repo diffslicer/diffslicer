@@ -607,7 +607,9 @@ fn patch_rows(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::AnyElement
                 .diff_view
                 .chunks()
                 .and_then(|chunks| chunks.get(stack))
-                .map_or_else(String::new, |chunk| chunk.title.clone());
+                .map_or_else(String::new, |chunk| {
+                    crate::i18n::patch_title(chunk).to_owned()
+                });
             let selected = highlighted == Some(row);
             // The row's handler outlives the render — own the handle.
             let weak_row = screen.weak_self.clone();
@@ -1486,13 +1488,12 @@ fn pr_review_rows(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::AnyEle
                 .child(reject)
                 .child(comment),
         )
-        .child(div().text_xs().text_color(muted).child(if drafts == 0 {
-            tr!("review.drafts.none").to_owned()
-        } else if drafts == 1 {
-            tr!("review.drafts.one").to_owned()
-        } else {
-            tr!("review.drafts.other", drafts = drafts)
-        }))
+        .child(
+            div()
+                .text_xs()
+                .text_color(muted)
+                .child(tr_count!("review.drafts", drafts)),
+        )
         .into_any_element()
 }
 
@@ -2974,11 +2975,7 @@ fn copy_comments_button(weak: Option<WeakEntity<ReviewScreen>>) -> Button {
                 cx.write_to_clipboard(ClipboardItem::new_string(
                     screen.current_comments_clipboard(),
                 ));
-                let message = if count == 1 {
-                    tr!("comments.copied_count.one").to_owned()
-                } else {
-                    tr!("comments.copied_count.other", count = count)
-                };
+                let message = tr_count!("comments.copied_count", count);
                 // A confirmation, not a failure: the plain toast that fades.
                 crate::app::toast(
                     screen.weak.as_ref(),

@@ -1,5 +1,5 @@
-id: "en"
-name: "English"
+id: "en-US"
+name: "English (US)"
 loading:
   bitcoin: "Mining bitcoins before the review ..."
   chat: "Chatting with another LLM about your codebase. It doesn't like it so far ..."
@@ -207,9 +207,8 @@ common:
   copy: "Copy"
   delete: "Delete"
   edit: "Edit"
-  files:
-    one: "%{count} file"
-    other: "%{count} files"
+  files_one: "%{count} file"
+  files_other: "%{count} files"
   open_project: "Open new project"
   remove: "Remove"
   reply: "Reply"
@@ -237,9 +236,8 @@ project:
   fork: "fork"
   from_fork: "from a fork"
   from_repo: "from %{head_repo}"
-  leftovers:
-    one: "%{count} file not in the index — untracked and unstaged changes stay out of the staged review."
-    other: "%{count} files not in the index — untracked and unstaged changes stay out of the staged review."
+  leftovers_one: "%{count} file not in the index — untracked and unstaged changes stay out of the staged review."
+  leftovers_other: "%{count} files not in the index — untracked and unstaged changes stay out of the staged review."
   local: "Local Branches"
   new_commits: "New commits on pull request #%{number}"
   new_pr: "New pull request #%{number}"
@@ -254,9 +252,8 @@ project:
   reading: "Reading the project…"
   remote: "Remote Branches"
   search: "Search branches…"
-  stage_count:
-    one: "Staged %{count} file into the index"
-    other: "Staged %{count} files into the index"
+  stage_count_one: "Staged %{count} file into the index"
+  stage_count_other: "Staged %{count} files into the index"
   stage_failed: "cannot stage the changes: %{err}"
   stage_hint: "Run git add -A: stage every uncommitted change so the staged review reads it"
   stage_lost: "the stage-all job was lost — try again"
@@ -382,9 +379,8 @@ checks:
 comments:
   change: "What should change here?"
   copied: "Comment copied"
-  copied_count:
-    one: "1 comment copied"
-    other: "%{count} comments copied"
+  copied_count_one: "%{count} comment copied"
+  copied_count_other: "%{count} comments copied"
   copy: "Copy this comment"
   copy_all: "Copy comments"
   copy_all_hint: "Copy this review's comments with their positions — outdated ones are left out"
@@ -425,35 +421,28 @@ overview:
   open: "Overview…"
   title: "Overview"
 time:
-  day:
-    one: "1 day ago"
-    other: "%{count} days ago"
-  hour:
-    one: "1 hour ago"
-    other: "%{count} hours ago"
-  minute:
-    one: "1 minute ago"
-    other: "%{count} minutes ago"
-  month:
-    one: "1 month ago"
-    other: "%{count} months ago"
+  day_one: "%{count} day ago"
+  day_other: "%{count} days ago"
+  hour_one: "%{count} hour ago"
+  hour_other: "%{count} hours ago"
+  minute_one: "%{count} minute ago"
+  minute_other: "%{count} minutes ago"
+  month_one: "%{count} month ago"
+  month_other: "%{count} months ago"
   now: "just now"
   utc: "%{stamp} UTC"
-  week:
-    one: "1 week ago"
-    other: "%{count} weeks ago"
-  year:
-    one: "1 year ago"
-    other: "%{count} years ago"
+  week_one: "%{count} week ago"
+  week_other: "%{count} weeks ago"
+  year_one: "%{count} year ago"
+  year_other: "%{count} years ago"
 threads:
   approved: "approved"
   changes: "requested changes"
   collapse: "Collapse"
   collapse_hint: "Collapse the thread back to its strip"
   commented: "commented"
-  count:
-    one: "%{count} comment"
-    other: "%{count} comments"
+  count_one: "%{count} comment"
+  count_other: "%{count} comments"
   delete_reply: "Delete this reply on GitHub"
   file_level: "file-level"
   gap: "gap"
@@ -468,9 +457,8 @@ threads:
   resolve_failed: "could not resolve the thread: %{err}"
   resolve_hint: "Resolve this thread on GitHub"
   resolve_lost: "the resolve was lost — try again"
-  resolved:
-    one: "resolved — %{count} comment"
-    other: "resolved — %{count} comments"
+  resolved_one: "resolved — %{count} comment"
+  resolved_other: "resolved — %{count} comments"
   unresolve: "Unresolve"
   unresolve_hint: "Unresolve this thread on GitHub"
 review:
@@ -495,10 +483,9 @@ review:
   cancel_hint: "Cancel the split and go back (Esc)"
   close_failed: "could not close the pull request: %{err}"
   closed: "Pull request closed"
-  drafts:
-    none: "No new comments to publish"
-    one: "1 comment will ride along with the review"
-    other: "%{drafts} comments will ride along with the review"
+  drafts_zero: "No new comments to publish"
+  drafts_one: "%{count} comment will ride along with the review"
+  drafts_other: "%{count} comments will ride along with the review"
   empty:
     branch: "This branch has no diff against its branching point."
     comments: "No comments on this review yet."
@@ -592,10 +579,9 @@ review:
     show_list: "Show the %{title} list"
     show_section: "Show the %{title} section"
     view: "View"
-  submitted:
-    none: "Review submitted"
-    one: "Review submitted — 1 comment published"
-    other: "Review submitted — %{n} comments published"
+  submitted_zero: "Review submitted"
+  submitted_one: "Review submitted — %{count} comment published"
+  submitted_other: "Review submitted — %{count} comments published"
   title:
     branch: "Reviewing branch %{branch}"
     pr: "Reviewing PR#%{number}"
@@ -625,9 +611,8 @@ peek:
   empty: "Empty file"
   jump_failed: "cannot jump to %{path}:%{line} — the diff does not carry that line"
   loading: "Looking up `%{word}`…"
-  locations:
-    one: "%{what} of `%{word}` — %{count} location"
-    other: "%{what} of `%{word}` — %{count} locations"
+  locations_one: "%{what} of `%{word}` — %{count} location"
+  locations_other: "%{what} of `%{word}` — %{count} locations"
   lost: "the peek was lost — try again"
   new_side: "go to definition works on the new side of the diff"
   no_results: "no definitions or references found for `%{word}`"

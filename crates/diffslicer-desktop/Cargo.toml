@@ -21,6 +21,8 @@ gpui-kit = "1.0.0"
 # re-export (same 1.x version line).
 gpui-component = { version = "1.0.0", features = ["tree-sitter-languages"] }
 rust-i18n = "4.2"
+icu_locale_core = { version = "2", features = ["alloc"] }
+icu_plurals = "2"
 # Hot reload for dev builds: gpui-kit 1.0.0 has no feature passthrough, so
 # the flag is enabled here instead — cargo unifies features across the
 # direct and gpui-kit's transitive `gpui =0.3.0` copies. GPUI's build

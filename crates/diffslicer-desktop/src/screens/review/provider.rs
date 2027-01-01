@@ -357,11 +357,7 @@ impl ReviewScreen {
 /// The success toast a publish lands with: the review's own word, the
 /// published comments' count riding beside it.
 fn publish_message(published: usize) -> String {
-    match published {
-        0 => tr!("review.submitted.none").to_owned(),
-        1 => tr!("review.submitted.one").to_owned(),
-        n => tr!("review.submitted.other", n = n),
-    }
+    tr_count!("review.submitted", published)
 }
 
 #[cfg(test)]

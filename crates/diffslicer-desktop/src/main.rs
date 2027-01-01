@@ -8,11 +8,11 @@
 //! Settings until it validates.
 
 #[cfg(not(test))]
-rust_i18n::i18n!("locales", fallback = "en");
+rust_i18n::i18n!("locales", fallback = "en-US");
 #[cfg(test)]
 rust_i18n::i18n!(
     "locales",
-    fallback = "en",
+    fallback = "en-US",
     backend = testutil::locale_fixture()
 );
 

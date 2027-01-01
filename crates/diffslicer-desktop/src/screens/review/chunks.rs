@@ -437,7 +437,9 @@ impl ReviewScreen {
                         .chunks()
                         .and_then(|chunks| chunks.get(ix))
                         .is_some_and(|chunk| {
-                            chunk.title.to_lowercase().contains(query)
+                            crate::i18n::patch_title(chunk)
+                                .to_lowercase()
+                                .contains(query)
                                 || chunk.diff.to_lowercase().contains(query)
                         })
             })
@@ -656,6 +658,7 @@ mod tests {
 
     fn chunk(hunks: Vec<u32>, test_hunks: Vec<u32>) -> SplitChunk {
         SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: "chunk".to_owned(),
             diff: String::new(),
             diff_without_tests: String::new(),

@@ -1992,12 +1992,19 @@ async fn review(
         observer.emit(ReviewProgress::CacheMiss);
     }
 
+    // A language change only affects new groupings. Keep both splitters'
+    // language servers warm and leave cached model titles untouched.
+    let language = crate::i18n::supported(&rust_i18n::locale());
+    if session.config.language.as_deref() != Some(language) {
+        session.config.language = Some(language.to_owned());
+        session.main.update_prompt_config(&session.config);
+        session.branch.update_prompt_config(&session.config);
+    }
     let splitter = if target.uses_worktree() {
         &mut session.branch
     } else {
         &mut session.main
     };
-    splitter.patch_titles = crate::i18n::patch_titles();
     let chunks = splitter
         .split(
             from_ref.as_deref(),
@@ -2063,6 +2070,7 @@ mod tests {
     /// prompt the model, so the session tests need no network.
     fn dummy_config() -> DiffslicerConfig {
         DiffslicerConfig {
+            language: None,
             llm: LLMConfig {
                 backend: BackendConfig::OpenAI(APIConfig {
                     base_url: "http://127.0.0.1:9/v1".to_owned(),
@@ -2178,7 +2186,7 @@ mod tests {
             ))
             .expect("staged review");
         assert_eq!(result.chunks.len(), 1);
-        assert_eq!(result.chunks[0].title, "Non-code changes");
+        assert_eq!(result.chunks[0].kind, diffslicer_core::ChunkKind::NonCode);
         assert!(
             result.chunks[0].diff.contains("blob.bin"),
             "{}",
@@ -2225,7 +2233,7 @@ mod tests {
     }
 
     #[test]
-    fn patch_titles_follow_the_language_only_on_a_fresh_split() {
+    fn non_code_titles_follow_the_current_language_even_from_cache() {
         if !crate::testutil::isolated_locale() {
             return;
         }
@@ -2237,10 +2245,10 @@ mod tests {
         let rt = runtime();
 
         for (locale, from_cache, hit, title) in [
-            ("fr", true, false, "Hors code"),
-            ("en", true, true, "Hors code"),
-            ("en", false, false, "Non-code changes"),
-            ("fr", true, true, "Non-code changes"),
+            ("fr-CA", true, false, "Hors code"),
+            ("en-US", true, true, "Non-code changes"),
+            ("en-US", false, false, "Non-code changes"),
+            ("fr-CA", true, true, "Hors code"),
         ] {
             gpui_kit::component::set_locale(locale);
             let result = rt
@@ -2254,12 +2262,9 @@ mod tests {
                     &notices_tx,
                 ))
                 .expect("binary review");
-            assert_eq!(result.chunks[0].title, title);
+            assert_eq!(crate::i18n::patch_title(&result.chunks[0]), title);
             if !hit {
-                assert_eq!(
-                    session.branch.patch_titles.language.as_deref(),
-                    Some(locale)
-                );
+                assert_eq!(session.config.language.as_deref(), Some(locale));
             }
             assert_eq!(
                 drain_events(&mut progress_rx).contains(&ReviewProgress::CacheHit),
@@ -2507,6 +2512,7 @@ mod tests {
             &target,
             "some-hash",
             &[SplitChunk {
+                kind: diffslicer_core::ChunkKind::Model,
                 title: "stored".to_owned(),
                 diff: String::new(),
                 diff_without_tests: String::new(),

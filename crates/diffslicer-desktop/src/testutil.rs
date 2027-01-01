@@ -33,23 +33,53 @@ pub fn isolated_locale() -> bool {
 pub fn locale_fixture() -> rust_i18n::SimpleBackend {
     let mut backend = rust_i18n::SimpleBackend::new();
     if std::env::var_os(LOCALE_TEST).is_some() {
-        backend.add_translations(
-            "fr".into(),
-            [
-                ("id", "fr"),
-                ("name", "Français"),
+        let mut add =
+            |tag: &'static str, name: &'static str, entries: &[(&'static str, &'static str)]| {
+                backend.add_translations(
+                    tag.into(),
+                    [("id", tag), ("name", name)]
+                        .into_iter()
+                        .chain(entries.iter().copied())
+                        .map(|(key, value)| (key.into(), value.into()))
+                        .collect(),
+                );
+            };
+        add(
+            "fr-CA",
+            "Français (Canada)",
+            &[
                 ("project.staged", "modifications indexées"),
                 ("project.fetching", "Chargement des demandes…"),
                 ("review.patch.non_code", "Hors code"),
+                ("review.patch.unassigned", "Sans groupe"),
                 ("review.progress.asking", "En attente du modèle…"),
                 (
                     "review.progress.fetching_pr",
                     "Chargement de la demande #%{number}…",
                 ),
-            ]
-            .into_iter()
-            .map(|(key, value)| (key.into(), value.into()))
-            .collect(),
+            ],
+        );
+        add(
+            "ru-RU",
+            "Русский",
+            &[
+                ("common.files_one", "%{count} файл"),
+                ("common.files_few", "%{count} файла"),
+                ("common.files_many", "%{count} файлов"),
+                ("threads.count_other", "Комментариев: %{count}"),
+            ],
+        );
+        add(
+            "ar-EG",
+            "العربية",
+            &[
+                ("common.files_zero", "zero"),
+                ("common.files_one", "one"),
+                ("common.files_two", "two"),
+                ("common.files_few", "few"),
+                ("common.files_many", "many"),
+                ("common.files_other", "other"),
+            ],
         );
     }
     backend

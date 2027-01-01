@@ -10,10 +10,20 @@ use crate::{
     config::ContextMode,
     error::DiffslicerResult,
     git,
-    llm::LLMClient,
+    llm::{LLMClient, PromptConfig},
     lsp::LSPClient,
     observer::{self, SplitEvent, SplitObserver},
 };
+
+/// How a chunk was produced. Clients supply labels for the two kinds
+/// that have no model-generated title.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ChunkKind {
+    #[default]
+    Model,
+    Unassigned,
+    NonCode,
+}
 
 /// One reviewable chunk of a split: the rendered unified diff plus the
 /// metadata a UI needs to label and filter it.
@@ -38,6 +48,10 @@ use crate::{
 /// identical.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SplitChunk {
+    /// Older cache entries only have a title. Keep displaying it verbatim.
+    #[serde(default)]
+    pub kind: ChunkKind,
+    /// The model's title, empty for unassigned and non-code chunks.
     pub title: String,
     pub diff: String,
     /// The chunk's diff with test hunks left out: whole-file sections
@@ -53,38 +67,6 @@ pub struct SplitChunk {
     pub test_hunks: Vec<u32>,
 }
 
-/// Title preferences for new splits. Callers without a language preference
-/// keep the original prompt and English labels for non-model patches.
-#[derive(Debug, Clone)]
-pub struct PatchTitles {
-    pub language: Option<String>,
-    pub non_code: String,
-    pub unassigned: String,
-}
-
-impl Default for PatchTitles {
-    fn default() -> Self {
-        Self {
-            language: None,
-            non_code: "Non-code changes".into(),
-            unassigned: "Unassigned changes".into(),
-        }
-    }
-}
-
-impl PatchTitles {
-    fn apply_to(&self, prompt: &mut String) {
-        use std::fmt::Write as _;
-
-        if let Some(language) = &self.language {
-            let _ = write!(
-                prompt,
-                "\n\nFor patches titles use the following language: {language}."
-            );
-        }
-    }
-}
-
 /// One splitting session over a repo: owns the LLM and LSP clients.
 ///
 /// The diff itself is parsed per [`split`](Splitter::split) call —
@@ -93,25 +75,29 @@ impl PatchTitles {
 /// history does not: it is a fresh array per split, so one split's
 /// diff never reaches the next split's prompt.
 pub struct Splitter {
-    pub patch_titles: PatchTitles,
     repo: PathBuf,
-    context_mode: ContextMode,
-    llm: crate::llm::LLMClient,
+    prompt_config: PromptConfig,
+    llm: LLMClient,
     lsp: crate::lsp::LSPClient,
 }
 
 impl Splitter {
     #[must_use]
     pub fn new(repo: &Path, config: crate::config::DiffslicerConfig) -> Self {
+        let prompt_config = PromptConfig::new(&config);
         let mut lsp = LSPClient::new(config.lsp, config.lsp_timeouts, repo);
         lsp.set_warmup(config.lsp_warmup);
         Self {
-            patch_titles: PatchTitles::default(),
             repo: repo.to_path_buf(),
-            context_mode: config.llm.context_mode,
+            prompt_config,
             llm: LLMClient::new(&config.llm),
             lsp,
         }
+    }
+
+    /// Refresh prompt preferences without rebuilding either client.
+    pub fn update_prompt_config(&mut self, config: &crate::config::DiffslicerConfig) {
+        self.prompt_config = PromptConfig::new(config);
     }
 
     /// Point the session's language servers at `checkout` — the user's
@@ -222,9 +208,9 @@ impl Splitter {
         // No hunks at all means only mechanical files: never reach the model.
         if arranger.hunks.is_empty() {
             observer::report(observer, &SplitEvent::Completed);
-            return Ok(arranger.structured(&arranger.mechanical_stack(), &self.patch_titles));
+            return Ok(arranger.structured(&arranger.mechanical_stack()));
         }
-        let mut prompt = arranger.summary(context_mode.unwrap_or(self.context_mode));
+        let mut prompt = arranger.summary(context_mode.unwrap_or(self.prompt_config.context_mode));
         if let Some(comment) = comment {
             prompt.push_str(
                 "\n\nReviewer feedback on the previous grouping — revise the \
@@ -234,12 +220,10 @@ impl Splitter {
         }
         // This split's conversation, fresh per split: attempts inside
         // the loop share it (a revision sees the summary and the
-        // rejected grouping), but nothing outlives the loop — the next
-        // split starts from an empty history.
-        let mut messages: Vec<rig::message::Message> = Vec::new();
+        // rejected grouping). No previous diff enters the new history.
+        let mut messages = self.prompt_config.initial_messages();
         for attempt in 1..=max_attempts {
             observer::report(observer, &SplitEvent::PromptingModel);
-            self.patch_titles.apply_to(&mut prompt);
             let response = self
                 .llm
                 .group_hunks(rig::message::Message::user(prompt), &mut messages)
@@ -247,7 +231,7 @@ impl Splitter {
             match arranger.validate(&response) {
                 Ok(stack) => {
                     observer::report(observer, &SplitEvent::Completed);
-                    return Ok(arranger.structured(&stack, &self.patch_titles));
+                    return Ok(arranger.structured(&stack));
                 }
                 Err(issues) => {
                     let all_issues = issues
@@ -273,9 +257,7 @@ impl Splitter {
                              {all_issues}; repairing mechanically"
                         );
                         observer::report(observer, &SplitEvent::Completed);
-                        return Ok(
-                            arranger.structured(&arranger.repair(response), &self.patch_titles)
-                        );
+                        return Ok(arranger.structured(&arranger.repair(response)));
                     }
                     tracing::warn!(
                         "grouping attempt {attempt}/{max_attempts} invalid: {all_issues}"
@@ -348,26 +330,9 @@ mod tests {
         observer::{SplitEvent, SplitObserver},
     };
 
-    #[test]
-    fn title_language_applies_to_initial_and_revision_prompts_only_when_requested() {
-        let titles = PatchTitles {
-            language: Some("en".into()),
-            ..PatchTitles::default()
-        };
-        for mut prompt in ["summary".to_owned(), revision_prompt(&[], 3)] {
-            let original = prompt.clone();
-            PatchTitles::default().apply_to(&mut prompt);
-            assert_eq!(prompt, original);
-            titles.apply_to(&mut prompt);
-            assert_eq!(
-                prompt,
-                format!("{original}\n\nFor patches titles use the following language: en.")
-            );
-        }
-    }
-
     fn dummy_config() -> DiffslicerConfig {
         DiffslicerConfig {
+            language: None,
             llm: LLMConfig {
                 backend: BackendConfig::OpenAI(APIConfig {
                     base_url: "http://127.0.0.1:9/v1".to_string(),
@@ -382,6 +347,21 @@ mod tests {
             lsp_timeouts: LspTimeouts::default(),
             lsp_warmup: LspWarmup::default(),
         }
+    }
+
+    #[test]
+    fn new_conversations_use_the_latest_configured_language() {
+        let mut config = dummy_config();
+        let mut splitter = Splitter::new(Path::new("/repo"), config.clone());
+        assert_eq!(splitter.prompt_config.initial_messages(), Vec::new());
+        config.language = Some("en-US".into());
+        splitter.update_prompt_config(&config);
+        assert_eq!(
+            splitter.prompt_config.initial_messages(),
+            [rig::message::Message::system(
+                "For patches titles use the following language: en-US."
+            )]
+        );
     }
 
     struct RecordingObserver {
@@ -453,7 +433,7 @@ mod tests {
     /// grouping and a repaired unassigned hunk. No network or model.
     #[cfg(unix)]
     #[tokio::test]
-    async fn title_preferences_reach_the_provider_and_mechanical_repair() {
+    async fn one_language_instruction_precedes_the_summary_across_retries() {
         let dir = init_repo();
         git(dir.path(), &["commit", "--allow-empty", "-qm", "base"]);
         std::fs::write(dir.path().join("f.txt"), "hello\n").unwrap();
@@ -476,23 +456,20 @@ printf '%s' '{"patches":[]}' > "$2""#;
             profile: None,
             reasoning: rig::completion::Effort::Low,
         });
+        config.language = Some("fr-CA".into());
         let mut splitter = Splitter::new(dir.path(), config);
-        splitter.patch_titles = PatchTitles {
-            language: Some("fr".into()),
-            non_code: "Hors code".into(),
-            unassigned: "Sans groupe".into(),
-        };
         let chunks = splitter
             .split(None, "HEAD", 2, Some("Keep tests together"), None, None)
             .await
             .unwrap();
         let transcript = std::fs::read_to_string(capture).unwrap();
         assert!(transcript.contains("Keep tests together"));
-        let instruction = "For patches titles use the following language: fr.";
-        assert_eq!(transcript.matches(instruction).count(), 2);
-        assert!(transcript.ends_with(instruction));
-        assert_eq!(chunks[0].title, "Sans groupe");
-        assert_eq!(chunks[1].title, "Hors code");
+        let instruction = "For patches titles use the following language: fr-CA.";
+        assert_eq!(transcript.matches(instruction).count(), 1);
+        assert!(transcript.contains(&format!("System:\n{instruction}\n\nUser:\n")));
+        assert!(transcript.contains("The previous grouping was invalid"));
+        assert_eq!(chunks[0].kind, ChunkKind::Unassigned);
+        assert_eq!(chunks[1].kind, ChunkKind::NonCode);
     }
 
     #[tokio::test]
@@ -525,7 +502,7 @@ printf '%s' '{"patches":[]}' > "$2""#;
             .await
             .unwrap();
         assert_eq!(stack.len(), 1);
-        assert_eq!(stack[0].title, "Non-code changes");
+        assert_eq!(stack[0].kind, ChunkKind::NonCode);
         assert!(stack[0].hunk_ids.is_empty() && stack[0].test_hunks.is_empty());
         assert!(
             stack[0].diff.contains("old mode 100644"),
@@ -570,7 +547,7 @@ printf '%s' '{"patches":[]}' > "$2""#;
             .await
             .unwrap();
         assert_eq!(stack.len(), 1);
-        assert_eq!(stack[0].title, "Non-code changes");
+        assert_eq!(stack[0].kind, ChunkKind::NonCode);
         assert!(stack[0].diff.contains("blob.bin"), "{}", stack[0].diff);
         assert_eq!(
             *observer.events.lock().unwrap(),

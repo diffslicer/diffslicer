@@ -226,7 +226,7 @@ mod tests {
         }
         let (app, weak, cx) = root_and_weak(cx);
         cx.update(|_, cx| {
-            crate::i18n::apply("en", cx);
+            crate::i18n::apply("en-US", cx);
             acquire(
                 Some(&weak),
                 Activity::PullRequests,
@@ -244,7 +244,7 @@ mod tests {
                 Some("Fetching pull requests…  ·  Asking the model…")
             );
         });
-        cx.update(|_, cx| crate::i18n::apply("fr", cx));
+        cx.update(|_, cx| crate::i18n::apply("fr-CA", cx));
         cx.run_until_parked();
         cx.update(|_, cx| {
             assert_eq!(
@@ -261,7 +261,7 @@ mod tests {
                 app.read(cx).busy[1].status.text(),
                 "Chargement de la demande #42…"
             );
-            crate::i18n::apply("en", cx);
+            crate::i18n::apply("en-US", cx);
             assert_eq!(
                 app.read(cx).busy[1].status.text(),
                 "Fetching pull request #42…"

@@ -376,6 +376,10 @@ impl LspWarmup {
 
 #[derive(Debug, Clone, serde::Deserialize)]
 pub struct DiffslicerConfig {
+    /// BCP 47 tag for model-generated patch titles. An unset language
+    /// leaves the grouping conversation unchanged.
+    #[serde(default)]
+    pub language: Option<String>,
     pub llm: LLMConfig,
     /// Language servers are optional: a config with only `[llm]`
     /// reviews without LSP enrichment, which degrades gracefully.

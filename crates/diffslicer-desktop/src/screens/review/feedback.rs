@@ -1438,6 +1438,7 @@ mod tests {
     /// produces: lines 3 through 17 render, line 10 changed to TEN.
     fn chunk_with_ten() -> SplitChunk {
         SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: "chunk 0".to_owned(),
             diff: chunk_display::fixtures::chunk_patch(10, "TEN"),
             diff_without_tests: String::new(),

@@ -1336,6 +1336,7 @@ mod tests {
             screen
                 .diff_view
                 .set_chunks(Some(vec![diffslicer_core::SplitChunk {
+                    kind: diffslicer_core::ChunkKind::Model,
                     title: "chunk 0".to_owned(),
                     diff: chunk_patch(10, "TEN"),
                     diff_without_tests: String::new(),

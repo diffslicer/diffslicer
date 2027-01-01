@@ -88,7 +88,7 @@ impl TestsFilter {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiSettings {
-    /// ISO 639-1 id of an embedded language.
+    /// BCP 47 tag of an embedded language.
     #[serde(deserialize_with = "deserialize_lang")]
     pub lang: String,
     /// A gpui-component theme name from the registry; `None` is the
@@ -167,16 +167,27 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_regional_preference_round_trips_with_the_catalog_tag() {
+        if !crate::testutil::isolated_locale() {
+            return;
+        }
+        let prefs: UiSettings = serde_json::from_str(r#"{"lang":"fr-ca"}"#).unwrap();
+        assert_eq!(prefs.lang, "fr-CA");
+        assert_eq!(serde_json::to_value(&prefs).unwrap()["lang"], "fr-CA");
+    }
+
+    #[test]
     fn missing_or_unknown_language_keeps_other_preferences() {
         for raw in [
             r#"{"wrap":true}"#,
+            r#"{"lang":"en","wrap":true}"#,
             r#"{"lang":"unknown","wrap":true}"#,
             r#"{"lang":5,"wrap":true}"#,
         ] {
             let prefs: UiSettings = serde_json::from_str(raw).unwrap();
             assert!(prefs.wrap);
-            assert_eq!(prefs.lang, "en");
-            assert_eq!(serde_json::to_value(&prefs).unwrap()["lang"], "en");
+            assert_eq!(prefs.lang, "en-US");
+            assert_eq!(serde_json::to_value(&prefs).unwrap()["lang"], "en-US");
         }
     }
 
