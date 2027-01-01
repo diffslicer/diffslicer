@@ -46,7 +46,7 @@ fn copy_action(
         Button::new("copy-message")
             .small()
             .ghost()
-            .label("Copy")
+            .label(tr!("common.copy"))
             .on_click(move |_, window, cx| {
                 cx.write_to_clipboard(ClipboardItem::new_string(clipboard.clone()));
                 if let Some(notification) = weak.upgrade() {
@@ -89,10 +89,10 @@ pub fn success(message: impl Into<String>) -> Notification {
 /// install itself lives on the About page; the toast's job is to be
 /// seen, not to act.
 pub fn update_available(latest: &str, release_url: &str) -> Notification {
-    let message = format!(
-        "diffslicer {latest} is available — you are running {}. \
-         Install it from Settings → About.",
-        crate::update::current_version()
+    let message = tr!(
+        "updates.notification",
+        latest = latest,
+        current = crate::update::current_version()
     );
     tracing::info!("notification: {message}");
     let url = release_url.to_owned();
@@ -103,7 +103,7 @@ pub fn update_available(latest: &str, release_url: &str) -> Notification {
         Button::new("view-release")
             .small()
             .ghost()
-            .label("View release")
+            .label(tr!("updates.release"))
             .on_click(move |_, _, _| {
                 crate::github_auth::open_browser(&url);
             })

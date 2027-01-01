@@ -62,11 +62,7 @@ impl RecentScreen {
     /// The screen over a given store. `new` loads the machine's recents;
     /// tests seed one directly.
     fn build(store: RecentStore, window: &mut Window, cx: &mut Context<Self>) -> Self {
-        let search = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
-            input.set_placeholder("Search recent projects…", window, cx);
-            input
-        });
+        let search = cx.new(|cx| crate::i18n::search_input("recent.search", window, cx));
         let search_sub = cx.subscribe(&search, |screen, input, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 screen.on_search_changed(&input, cx);
@@ -290,14 +286,11 @@ impl Render for RecentScreen {
             // top, over the empty state that explains the gap.
             let empty = if has_recents {
                 ui::status::empty_state(
-                    "No matching projects",
-                    format!("No recent project matches “{}”.", self.query),
+                    tr!("recent.no_match"),
+                    tr!("recent.no_match_description", query = self.query),
                 )
             } else {
-                ui::status::empty_state(
-                    "No recent projects",
-                    "Open a folder to start reviewing its branches.",
-                )
+                ui::status::empty_state(tr!("recent.empty"), tr!("recent.empty_description"))
             };
             v_flex()
                 .flex_1()
@@ -380,7 +373,7 @@ fn open_new_row(
                 .child(
                     div()
                         .font_weight(FontWeight::MEDIUM)
-                        .child("Open new project"),
+                        .child(tr!("common.open_project")),
                 ),
         )
 }
@@ -463,8 +456,8 @@ fn remove_button(
         .ghost()
         .small()
         .icon(IconName::Close)
-        .accessibility_label("Remove from recents")
-        .tooltip("Remove from recents")
+        .accessibility_label(tr!("recent.remove"))
+        .tooltip(tr!("recent.remove"))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak_self.as_ref(), cx, |screen, cx| {
                 screen.forget(&path, cx);

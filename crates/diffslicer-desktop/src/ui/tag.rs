@@ -21,27 +21,27 @@ pub fn review_state_tag(state: ReviewState, cx: &App) -> gpui_kit::AnyElement {
         ReviewState::Approved => Tag::success()
             .outline()
             .small()
-            .child("Approved")
+            .child(tr!("status.approved"))
             .into_any_element(),
         ReviewState::ChangesRequested => Tag::danger()
             .outline()
             .small()
-            .child("Changes requested")
+            .child(tr!("status.changes"))
             .into_any_element(),
         ReviewState::Commented => Tag::info()
             .outline()
             .small()
-            .child("Commented")
+            .child(tr!("status.commented"))
             .into_any_element(),
         ReviewState::Dismissed => Tag::warning()
             .outline()
             .small()
-            .child("Dismissed")
+            .child(tr!("status.dismissed"))
             .into_any_element(),
         ReviewState::Pending => div()
             .text_xs()
             .text_color(cx.theme().muted_foreground)
-            .child("Pending")
+            .child(tr!("status.pending"))
             .into_any_element(),
     }
 }
@@ -71,9 +71,9 @@ pub fn pull_request_verdict_tag(verdict: PullRequestVerdict) -> Tag {
 /// small, a mark beside the row or badge it stands for, not a wall.
 fn verdict_tag(approved: bool) -> Tag {
     let (tag, label) = if approved {
-        (Tag::success(), "Approved")
+        (Tag::success(), tr!("status.approved"))
     } else {
-        (Tag::danger(), "Changes requested")
+        (Tag::danger(), tr!("status.changes"))
     };
     tag.outline().small().child(label)
 }

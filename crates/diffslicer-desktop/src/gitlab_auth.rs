@@ -383,9 +383,10 @@ pub fn start_sign_in() -> UnboundedReceiver<SignInEvent> {
 /// the sign-in reads the new token.
 fn run_sign_in(tx: &UnboundedSender<SignInEvent>) {
     let Some(runtime) = sign_in_runtime() else {
-        let _ = tx.unbounded_send(SignInEvent::Finished(Err(
-            "the GitLab sign-in cannot start its runtime".to_owned(),
-        )));
+        let _ = tx.unbounded_send(SignInEvent::Finished(Err(tr!(
+            "settings.git.gitlab_runtime"
+        )
+        .to_owned())));
         return;
     };
     let event = match runtime.block_on(sign_in(tx.clone())) {
@@ -393,7 +394,7 @@ fn run_sign_in(tx: &UnboundedSender<SignInEvent>) {
             store(&auth);
             SignInEvent::Finished(Ok(auth))
         }
-        Err(err) => SignInEvent::Finished(Err(err.to_string())),
+        Err(err) => SignInEvent::Finished(Err(crate::i18n::core_error(err))),
     };
     // A dropped receiver means the page went away mid-flight — the
     // attempt's answer has nowhere to land, and the thread is done.

@@ -103,7 +103,7 @@ impl ReviewScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Error,
-                "could not write the comments file — the comments will not survive closing the app",
+                tr!("comments.write_failed"),
                 cx,
             );
         }
@@ -145,7 +145,7 @@ impl ReviewScreen {
             .comment_at(&path, side, start, end)
             .map_or_default(|comment| comment.text.clone());
         let weak = self.weak_self.clone();
-        let input = cx.new(|cx| CommentInput::new(window, cx, "What should change here?", weak));
+        let input = cx.new(|cx| CommentInput::new(window, cx, "comments.change", weak));
         if !existing.is_empty() {
             input.update(cx, |input, cx| {
                 input.set_value(existing.as_str(), window, cx);

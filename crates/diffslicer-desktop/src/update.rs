@@ -241,7 +241,7 @@ async fn fetch_latest_release() -> Result<Release, String> {
         .user_agent(&user_agent)
         .timeout(DOWNLOAD_TIMEOUT)
         .build()
-        .map_err(|err| format!("cannot build the update-check client: {err}"))?;
+        .map_err(|err| tr!("updates.error.check_client", err = err))?;
     // The check is one ask bounded by the timeout: a retry would
     // multiply that bound on a hung connection, so none stands. The
     // user agent and the accept ride octocrab's headers — the ones
@@ -254,7 +254,7 @@ async fn fetch_latest_release() -> Result<Release, String> {
         )
         .add_retry_config(octocrab::service::middleware::retry::RetryConfig::None)
         .build_with_reqwest(client)
-        .map_err(|err| format!("cannot build the update-check client: {err}"))?;
+        .map_err(|err| tr!("updates.error.check_client", err = err))?;
     let release: ApiRelease = octo
         .get(REPO_API_URL, None::<&()>)
         .await
@@ -279,21 +279,21 @@ async fn fetch_latest_release() -> Result<Release, String> {
 fn update_error(err: &octocrab::Error) -> String {
     match err {
         octocrab::Error::GitHub { source, .. } => {
-            format!("the GitHub API returned {}", source.status_code)
+            tr!("updates.error.status", status = source.status_code)
         }
         octocrab::Error::Reqwest { source, .. } => {
-            format!("cannot reach the GitHub API: {source}")
+            tr!("updates.error.connect", source = source)
         }
         octocrab::Error::Hyper { source, .. } => {
-            format!("cannot reach the GitHub API: {source}")
+            tr!("updates.error.connect", source = source)
         }
         octocrab::Error::Json { source, .. } => {
-            format!("the GitHub API's answer carries no release: {source}")
+            tr!("updates.error.release", source = source)
         }
         octocrab::Error::Serde { source, .. } => {
-            format!("the GitHub API's answer carries no release: {source}")
+            tr!("updates.error.release", source = source)
         }
-        other => format!("the GitHub API call failed: {other}"),
+        other => tr!("updates.error.api", other = other),
     }
 }
 
@@ -334,7 +334,7 @@ pub fn start_check(allow_cache: bool) -> oneshot::Receiver<Result<CheckOutcome, 
         .name("diffslicer-update-check".to_owned())
         .spawn(move || {
             let outcome = check_runtime().map_or_else(
-                || Err("the update check cannot start its runtime".to_owned()),
+                || Err(tr!("updates.error.check_runtime").to_owned()),
                 |runtime| runtime.block_on(check(allow_cache)),
             );
             if let Err(err) = &outcome {
@@ -556,26 +556,17 @@ fn select_asset<'a>(release: &'a Release, target: &InstallTarget) -> Option<&'a 
 pub async fn install(latest: &str) -> Result<String, String> {
     let target = install_target();
     if target == InstallTarget::Managed {
-        return Err(
-            "this install is managed outside the app — update it with your system's tools"
-                .to_owned(),
-        );
+        return Err(tr!("updates.error.managed").to_owned());
     }
     let release = fetch_latest_release().await?;
     if release.tag != latest {
         // The release moved between the check and the click: the
         // asset names pin the checked tag, so refuse rather than
         // install a different version than the one shown.
-        return Err(format!(
-            "the latest release moved to {} while the update was set up — check again",
-            release.tag
-        ));
+        return Err(tr!("updates.error.moved", tag = release.tag));
     }
     let Some(asset) = select_asset(&release, &target) else {
-        return Err(format!(
-            "the release {} carries no installable asset for this platform",
-            release.tag
-        ));
+        return Err(tr!("updates.error.no_asset", tag = release.tag));
     };
     tracing::info!(
         "installing diffslicer {} from {}",
@@ -606,10 +597,7 @@ async fn install_from_asset(
         InstallTarget::Exe(exe) => replace_exe_from_zip(exe, &scratch),
         // Filtered by the caller: a managed target never installs.
         InstallTarget::Managed => {
-            return Err(
-                "this install is managed outside the app — update it with your system's tools"
-                    .to_owned(),
-            );
+            return Err(tr!("updates.error.managed").to_owned());
         }
     };
     let _ = fs::remove_file(&scratch);
@@ -621,7 +609,7 @@ async fn install_from_asset(
 fn download_scratch_path() -> Result<PathBuf, String> {
     crate::recent::store_dir()
         .map(|dir| dir.join("update-download"))
-        .ok_or_else(|| "the platform offers no cache directory for the download".to_owned())
+        .ok_or_else(|| tr!("updates.error.cache").to_owned())
 }
 
 /// Fetch `url` into `dest`, replacing whatever stands there. Release
@@ -633,19 +621,19 @@ async fn download_to(url: &str, dest: &Path) -> Result<(), String> {
         .user_agent(concat!("diffslicer-desktop/", env!("CARGO_PKG_VERSION")))
         .timeout(DOWNLOAD_TIMEOUT)
         .build()
-        .map_err(|err| format!("cannot build the download client: {err}"))?;
+        .map_err(|err| tr!("updates.error.client", err = err))?;
     let response = client
         .get(url)
         .send()
         .await
-        .map_err(|err| format!("cannot reach the release asset: {err}"))?
+        .map_err(|err| tr!("updates.error.reach", err = err))?
         .error_for_status()
-        .map_err(|err| format!("the release asset answer failed: {err}"))?;
+        .map_err(|err| tr!("updates.error.response", err = err))?;
     let bytes = response
         .bytes()
         .await
-        .map_err(|err| format!("the release asset could not be read: {err}"))?;
-    fs::write(dest, &bytes).map_err(|err| format!("the download could not be written: {err}"))
+        .map_err(|err| tr!("updates.error.read", err = err))?;
+    fs::write(dest, &bytes).map_err(|err| tr!("updates.error.write", err = err))
 }
 
 /// The staged path beside `target`: the target's own spelling with
@@ -663,47 +651,44 @@ fn staged_path(target: &Path) -> PathBuf {
 /// executable, and renamed over in one step.
 fn replace_appimage(appimage: &Path, download: &Path) -> Result<(), String> {
     let staged = staged_path(appimage);
-    fs::copy(download, &staged)
-        .map_err(|err| format!("the download could not be staged beside the AppImage: {err}"))?;
+    fs::copy(download, &staged).map_err(|err| tr!("updates.error.appimage_stage", err = err))?;
     set_executable(&staged)?;
-    fs::rename(&staged, appimage)
-        .map_err(|err| format!("the AppImage could not be replaced: {err}"))
+    fs::rename(&staged, appimage).map_err(|err| tr!("updates.error.appimage_replace", err = err))
 }
 
 /// Replace a bare binary from the tarball: the `usr/bin/diffslicer-desktop`
 /// member out of it, staged beside the running binary, made executable,
 /// and renamed over in one step.
 fn replace_binary_from_tarball(exe: &Path, download: &Path) -> Result<(), String> {
-    let file = fs::File::open(download)
-        .map_err(|err| format!("the downloaded tarball cannot be read: {err}"))?;
+    let file =
+        fs::File::open(download).map_err(|err| tr!("updates.error.tar_download", err = err))?;
     let decoder = flate2::read::GzDecoder::new(io::BufReader::new(file));
     let mut archive = tar::Archive::new(decoder);
     let mut binary = None;
     for item in archive
         .entries()
-        .map_err(|err| format!("the tarball cannot be read: {err}"))?
+        .map_err(|err| tr!("updates.error.tar_read", err = err))?
     {
-        let mut item = item.map_err(|err| format!("the tarball's entry cannot be read: {err}"))?;
+        let mut item = item.map_err(|err| tr!("updates.error.tar_entry", err = err))?;
         let path = item
             .path()
-            .map_err(|err| format!("the tarball carries a member with no name: {err}"))?;
+            .map_err(|err| tr!("updates.error.tar_name", err = err))?;
         if path.as_ref() != Path::new("usr/bin/diffslicer-desktop") {
             continue;
         }
         let mut bytes = Vec::new();
         item.read_to_end(&mut bytes)
-            .map_err(|err| format!("the tarball's binary could not be read: {err}"))?;
+            .map_err(|err| tr!("updates.error.tar_binary", err = err))?;
         binary = Some(bytes);
         break;
     }
     let Some(bytes) = binary else {
-        return Err("the tarball carries no usr/bin/diffslicer-desktop".to_owned());
+        return Err(tr!("updates.error.tar_missing").to_owned());
     };
     let staged = staged_path(exe);
-    fs::write(&staged, &bytes)
-        .map_err(|err| format!("the binary could not be staged beside the app: {err}"))?;
+    fs::write(&staged, &bytes).map_err(|err| tr!("updates.error.binary_stage", err = err))?;
     set_executable(&staged)?;
-    fs::rename(&staged, exe).map_err(|err| format!("the binary could not be replaced: {err}"))
+    fs::rename(&staged, exe).map_err(|err| tr!("updates.error.binary_replace", err = err))
 }
 
 /// Replace the macOS bundle: the zip unpacks into a staging directory
@@ -712,21 +697,17 @@ fn replace_binary_from_tarball(exe: &Path, download: &Path) -> Result<(), String
 /// its place. The `.old` sibling is removed at the next start.
 fn replace_bundle(bundle: &Path, download: &Path) -> Result<(), String> {
     let staging = staging_dir(bundle);
-    fs::create_dir_all(&staging)
-        .map_err(|err| format!("the bundle's staging directory could not be created: {err}"))?;
+    fs::create_dir_all(&staging).map_err(|err| tr!("updates.error.bundle_stage", err = err))?;
     let result = unpack_bundle_zip(download, &staging).and_then(|new_bundle| {
         let aside = aside_path(bundle);
-        fs::rename(bundle, &aside)
-            .map_err(|err| format!("the running bundle could not be moved aside: {err}"))?;
+        fs::rename(bundle, &aside).map_err(|err| tr!("updates.error.bundle_move", err = err))?;
         match fs::rename(&new_bundle, bundle) {
             Ok(()) => Ok(()),
             Err(err) => {
                 // Put the old bundle back before reporting: the app's
                 // own install site must not end up empty.
                 let _ = fs::rename(&aside, bundle);
-                Err(format!(
-                    "the new bundle could not be moved into place: {err}"
-                ))
+                Err(tr!("updates.error.bundle_replace", err = err))
             }
         }
     });
@@ -741,14 +722,14 @@ fn replace_bundle(bundle: &Path, download: &Path) -> Result<(), String> {
 /// staging directory's single root entry once the unpack ends: the
 /// release zip carries exactly one `.app` directory at its root.
 fn unpack_bundle_zip(download: &Path, staging: &Path) -> Result<PathBuf, String> {
-    let file = fs::File::open(download)
-        .map_err(|err| format!("the downloaded zip cannot be read: {err}"))?;
+    let file =
+        fs::File::open(download).map_err(|err| tr!("updates.error.zip_download", err = err))?;
     let mut archive = zip::ZipArchive::new(io::BufReader::new(file))
-        .map_err(|err| format!("the zip cannot be read: {err}"))?;
+        .map_err(|err| tr!("updates.error.zip_read", err = err))?;
     for index in 0..archive.len() {
         let mut file = archive
             .by_index(index)
-            .map_err(|err| format!("the zip's entry could not be read: {err}"))?;
+            .map_err(|err| tr!("updates.error.zip_entry", err = err))?;
         if !file.is_file() {
             continue;
         }
@@ -760,24 +741,23 @@ fn unpack_bundle_zip(download: &Path, staging: &Path) -> Result<PathBuf, String>
         let mode = file.unix_mode();
         write_member(&mut file, &target, mode)?;
     }
-    let mut entries = fs::read_dir(staging)
-        .map_err(|err| format!("the unpacked staging directory cannot be read: {err}"))?;
+    let mut entries =
+        fs::read_dir(staging).map_err(|err| tr!("updates.error.zip_directory", err = err))?;
     let mut bundle = None;
     for entry in entries.by_ref() {
-        let entry =
-            entry.map_err(|err| format!("the unpacked staging directory cannot be read: {err}"))?;
+        let entry = entry.map_err(|err| tr!("updates.error.zip_directory", err = err))?;
         if bundle.is_some() {
-            return Err("the zip carries more than one root entry — not a bundle".to_owned());
+            return Err(tr!("updates.error.zip_multiple").to_owned());
         }
         if entry
             .file_type()
-            .map_err(|err| format!("the unpacked entry's type cannot be read: {err}"))?
+            .map_err(|err| tr!("updates.error.zip_type", err = err))?
             .is_dir()
         {
             bundle = Some(entry.path());
         }
     }
-    bundle.ok_or_else(|| "the zip carries no bundle directory".to_owned())
+    bundle.ok_or_else(|| tr!("updates.error.zip_missing").to_owned())
 }
 
 /// Write one archive member under its sanitized target, creating the
@@ -786,20 +766,18 @@ fn unpack_bundle_zip(download: &Path, staging: &Path) -> Result<PathBuf, String>
 /// not be able to hand the app setuid or sticky bits.
 fn write_member<R: Read>(mut reader: R, target: &Path, mode: Option<u32>) -> Result<(), String> {
     if let Some(parent) = target.parent() {
-        fs::create_dir_all(parent)
-            .map_err(|err| format!("a directory could not be created: {err}"))?;
+        fs::create_dir_all(parent).map_err(|err| tr!("updates.error.directory", err = err))?;
     }
     let mut bytes = Vec::new();
     reader
         .read_to_end(&mut bytes)
-        .map_err(|err| format!("an archive member could not be read: {err}"))?;
-    fs::write(target, &bytes)
-        .map_err(|err| format!("an archive member could not be written: {err}"))?;
+        .map_err(|err| tr!("updates.error.archive_read", err = err))?;
+    fs::write(target, &bytes).map_err(|err| tr!("updates.error.archive_write", err = err))?;
     #[cfg(unix)]
     if let Some(mode) = mode {
         use std::os::unix::fs::PermissionsExt as _;
         fs::set_permissions(target, fs::Permissions::from_mode(mode & 0o777))
-            .map_err(|err| format!("an archive member's permissions could not be set: {err}"))?;
+            .map_err(|err| tr!("updates.error.archive_permissions", err = err))?;
     }
     #[cfg(not(unix))]
     let _ = mode;
@@ -830,16 +808,16 @@ fn sanitize_member(dest: &Path, member: &Path) -> Option<PathBuf> {
 /// staged one renamed into place. The `.old` file is removed at the
 /// next start.
 fn replace_exe_from_zip(exe: &Path, download: &Path) -> Result<(), String> {
-    let file = fs::File::open(download)
-        .map_err(|err| format!("the downloaded zip cannot be read: {err}"))?;
+    let file =
+        fs::File::open(download).map_err(|err| tr!("updates.error.zip_download", err = err))?;
     let mut archive = zip::ZipArchive::new(io::BufReader::new(file))
-        .map_err(|err| format!("the zip cannot be read: {err}"))?;
+        .map_err(|err| tr!("updates.error.zip_read", err = err))?;
     let mut bytes: Vec<u8> = Vec::new();
     let mut found = false;
     for index in 0..archive.len() {
         let mut file = archive
             .by_index(index)
-            .map_err(|err| format!("the zip's entry could not be read: {err}"))?;
+            .map_err(|err| tr!("updates.error.zip_entry", err = err))?;
         let member_name = Path::new(file.name())
             .file_name()
             .and_then(|name| name.to_str());
@@ -847,24 +825,22 @@ fn replace_exe_from_zip(exe: &Path, download: &Path) -> Result<(), String> {
             continue;
         }
         file.read_to_end(&mut bytes)
-            .map_err(|err| format!("the zip's exe could not be read: {err}"))?;
+            .map_err(|err| tr!("updates.error.exe_read", err = err))?;
         found = true;
         break;
     }
     if !found {
-        return Err("the zip carries no diffslicer-desktop.exe".to_owned());
+        return Err(tr!("updates.error.exe_missing").to_owned());
     }
     let staged = staged_path(exe);
-    fs::write(&staged, &bytes)
-        .map_err(|err| format!("the exe could not be staged beside the app: {err}"))?;
+    fs::write(&staged, &bytes).map_err(|err| tr!("updates.error.exe_stage", err = err))?;
     let aside = aside_path(exe);
-    fs::rename(exe, &aside)
-        .map_err(|err| format!("the running exe could not be moved aside: {err}"))?;
+    fs::rename(exe, &aside).map_err(|err| tr!("updates.error.exe_move", err = err))?;
     if let Err(err) = fs::rename(&staged, exe) {
         // Put the old exe back before reporting: the install site must
         // not end up empty.
         let _ = fs::rename(&aside, exe);
-        return Err(format!("the new exe could not be moved into place: {err}"));
+        return Err(tr!("updates.error.exe_replace", err = err));
     }
     Ok(())
 }
@@ -892,7 +868,7 @@ fn set_executable(path: &Path) -> Result<(), String> {
     {
         use std::os::unix::fs::PermissionsExt as _;
         fs::set_permissions(path, fs::Permissions::from_mode(0o755))
-            .map_err(|err| format!("the staged file could not be made executable: {err}"))?;
+            .map_err(|err| tr!("updates.error.executable", err = err))?;
     }
     #[cfg(not(unix))]
     {
@@ -911,7 +887,7 @@ pub fn start_install(latest: String) -> oneshot::Receiver<Result<String, String>
         .name("diffslicer-update-install".to_owned())
         .spawn(move || {
             let outcome = check_runtime().map_or_else(
-                || Err("the update install cannot start its runtime".to_owned()),
+                || Err(tr!("updates.error.install_runtime").to_owned()),
                 |runtime| runtime.block_on(install(&latest)),
             );
             if let Err(err) = &outcome {

@@ -38,7 +38,7 @@ use diffslicer_core::config::DiffslicerConfig;
 use diffslicer_git_providers::github::PullRequestUpdate;
 
 use crate::{
-    activity::{self, Activity},
+    activity::{self, Activity, Status},
     config, entity, hover_card, root_guard,
     screens::{
         project::{ProjectScreen, ProjectTab},
@@ -66,26 +66,25 @@ mod actions {
 pub use actions::{FocusSearch, OpenCommandPalette, Quit};
 
 const FUN_LINES: [&str; 11] = [
-    "Rewriting your codebase in Rust ...",
-    "Chatting with another LLM about your codebase. It doesn't like it so far ...",
-    "Solving another Millennium problem before getting back to you ...",
-    "Calling your HR dept to notify you about your backdoors ...",
-    "Flipping some bits in your RAM so your code works ...",
-    "Asking Dario's horse for advice ...",
-    "Mining bitcoins before the review ...",
-    "Don't forget to stay hydrated.",
-    "Your code violated the LLMs' rules. Asking Chinese models instead ...",
-    "Waking up an unpaid open-source developer to look at your diff ...",
-    "Building another water-draining datacenter for the review ...",
+    "loading.rewrite",
+    "loading.chat",
+    "loading.millennium",
+    "loading.hr",
+    "loading.ram",
+    "loading.horse",
+    "loading.bitcoin",
+    "loading.water",
+    "loading.rules",
+    "loading.open_source",
+    "loading.datacenter",
 ];
 
-/// A fun line's pick: time-seeded — a mood needs no randomness
-/// dependency, and every load draws a different line.
-pub fn fun_line() -> String {
+/// Pick a line for this load and translate it on each render.
+pub fn fun_line_key() -> &'static str {
     let seed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |d| d.as_nanos() as usize);
-    FUN_LINES[seed % FUN_LINES.len()].to_owned()
+    FUN_LINES[seed % FUN_LINES.len()]
 }
 
 /// How a notification reads: errors stick with a Copy action — a long git
@@ -127,7 +126,7 @@ enum PaletteCommand {
 struct PaletteEntry {
     label: &'static str,
     icon: IconName,
-    keywords: &'static [&'static str],
+    keywords: &'static str,
     command: PaletteCommand,
     disabled: bool,
 }
@@ -148,8 +147,7 @@ fn palette_group(
             CommandItem::new()
                 .label(entry.label)
                 .icon(entry.icon)
-                // `copied`: the slice iterates as `&&str` otherwise.
-                .keywords(entry.keywords.iter().copied())
+                .keywords(entry.keywords.split(',').map(str::trim))
                 .disabled(entry.disabled),
         );
         commands.push(entry.command);
@@ -162,47 +160,47 @@ fn palette_group(
 /// `screens/settings.rs`.
 fn settings_group() -> (CommandGroup, Vec<PaletteCommand>) {
     palette_group(
-        "Settings",
+        tr!("settings.title"),
         [
             PaletteEntry {
-                label: "Settings",
+                label: tr!("settings.title"),
                 icon: IconName::Settings,
-                keywords: &["preferences", "configure"],
+                keywords: tr!("palette.keywords.settings"),
                 command: PaletteCommand::GotoSettings,
                 disabled: false,
             },
             PaletteEntry {
-                label: "LLM configuration",
+                label: tr!("settings.llm.title"),
                 icon: IconName::Bot,
-                keywords: &["llm", "model", "provider", "api key", "context"],
+                keywords: tr!("palette.keywords.llm"),
                 command: PaletteCommand::SettingsPage(0),
                 disabled: false,
             },
             PaletteEntry {
-                label: "Git providers",
+                label: tr!("settings.git.title"),
                 icon: IconName::Github,
-                keywords: &["sign in", "account", "auth", "github", "gitlab", "gitea"],
+                keywords: tr!("palette.keywords.git"),
                 command: PaletteCommand::SettingsPage(1),
                 disabled: false,
             },
             PaletteEntry {
-                label: "Language servers",
+                label: tr!("settings.lsp.title"),
                 icon: IconName::Cpu,
-                keywords: &["lsp", "servers", "completion"],
+                keywords: tr!("palette.keywords.lsp"),
                 command: PaletteCommand::SettingsPage(2),
                 disabled: false,
             },
             PaletteEntry {
-                label: "UI settings",
+                label: tr!("settings.ui"),
                 icon: IconName::Palette,
-                keywords: &["theme", "appearance", "diff", "wrapping"],
+                keywords: tr!("palette.keywords.ui"),
                 command: PaletteCommand::SettingsPage(3),
                 disabled: false,
             },
             PaletteEntry {
-                label: "About",
+                label: tr!("settings.about.title"),
                 icon: IconName::Info,
-                keywords: &["version", "updates", "license"],
+                keywords: tr!("palette.keywords.about"),
                 command: PaletteCommand::SettingsPage(4),
                 disabled: false,
             },
@@ -247,7 +245,7 @@ pub struct DiffslicerApp {
     opening: Option<PathBuf>,
     /// The opening pane's fun line: picked when an open starts, stood
     /// by the pane while it runs — the status bar carries the phases.
-    opening_mood: String,
+    opening_mood: &'static str,
     /// The folder argument from argv, if any.
     folder_arg: Option<PathBuf>,
 
@@ -337,6 +335,8 @@ impl DiffslicerApp {
     pub fn new(folder_arg: Option<PathBuf>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus_handle = cx.focus_handle();
         let window_handle = window.window_handle();
+        let ui = UiSettings::load();
+        crate::i18n::apply(&ui.lang, cx);
         let worker = worker::spawn();
 
         // Config: the CLI-compatible loader. A load failure is a
@@ -369,10 +369,10 @@ impl DiffslicerApp {
             config,
             gate_missing: Vec::new(),
             gate_blocking: false,
-            ui: UiSettings::load(),
+            ui,
             stack,
             opening: None,
-            opening_mood: fun_line(),
+            opening_mood: fun_line_key(),
             folder_arg,
             recent,
             settings,
@@ -398,7 +398,7 @@ impl DiffslicerApp {
         if let Some(err) = load_error {
             // Queued without a render to pair with — the first render
             // drains it.
-            app.queue(Toast::Error, format!("cannot load the config: {err}"));
+            app.queue(Toast::Error, tr!("config.load_failed", err = err));
         }
         app
     }
@@ -679,7 +679,7 @@ impl DiffslicerApp {
                     let mut command = Command::new(&state)
                         .large()
                         .bordered(false)
-                        .placeholder("Type a command or search…")
+                        .placeholder(tr!("palette.search"))
                         .footer(|_, _, cx| {
                             h_flex()
                                 .gap_3()
@@ -689,9 +689,9 @@ impl DiffslicerApp {
                                 .border_color(cx.theme().border)
                                 .text_sm()
                                 .text_color(cx.theme().muted_foreground)
-                                .child("↑↓ Navigate")
-                                .child("Enter Select")
-                                .child("Esc Close")
+                                .child(tr!("palette.navigate_hint"))
+                                .child(tr!("palette.select_hint"))
+                                .child(tr!("palette.close_hint"))
                         })
                         .on_confirm(move |index, window, cx| {
                             run_palette_command(&weak, &layout, &index, window, cx);
@@ -728,60 +728,52 @@ impl DiffslicerApp {
             screen.unstaged_count().is_some_and(|count| count > 0) || screen.has_staged_changes()
         });
         let (navigate, navigate_cmds) = palette_group(
-            "Navigate",
+            tr!("palette.navigate"),
             [
                 PaletteEntry {
-                    label: "Projects list",
+                    label: tr!("palette.projects"),
                     icon: IconName::List,
-                    keywords: &["projects", "recent", "home"],
+                    keywords: tr!("palette.keywords.projects"),
                     command: PaletteCommand::GotoProjects,
                     disabled: gated,
                 },
                 PaletteEntry {
-                    label: "Open new project",
+                    label: tr!("common.open_project"),
                     icon: IconName::FolderPlus,
-                    keywords: &["open", "folder", "new", "repository"],
+                    keywords: tr!("palette.keywords.open_project"),
                     command: PaletteCommand::OpenNewProject,
                     disabled: gated,
                 },
             ],
         );
         let (project, project_cmds) = palette_group(
-            "Project",
+            tr!("palette.project"),
             [
                 PaletteEntry {
-                    label: "Pull requests",
+                    label: tr!("palette.pull_requests"),
                     icon: IconName::GitPullRequest,
-                    keywords: &["prs", "github", "open"],
+                    keywords: tr!("palette.keywords.pull_requests"),
                     command: PaletteCommand::ShowTab(ProjectTab::PullRequests),
                     disabled: gated || !has_project,
                 },
                 PaletteEntry {
-                    label: "Local branches",
+                    label: tr!("palette.local"),
                     icon: IconName::GitBranch,
-                    keywords: &["branch", "git"],
+                    keywords: tr!("palette.keywords.local"),
                     command: PaletteCommand::ShowTab(ProjectTab::Local),
                     disabled: gated || !has_project,
                 },
                 PaletteEntry {
-                    label: "Remote branches",
+                    label: tr!("palette.remote"),
                     icon: IconName::GitFork,
-                    keywords: &["branch", "remote", "origin", "tracking"],
+                    keywords: tr!("palette.keywords.remote"),
                     command: PaletteCommand::ShowTab(ProjectTab::Remote),
                     disabled: gated || !has_project,
                 },
                 PaletteEntry {
-                    label: "Stage all and open review",
+                    label: tr!("palette.stage_all"),
                     icon: IconName::PackagePlus,
-                    keywords: &[
-                        "stage",
-                        "open",
-                        "review",
-                        "add",
-                        "git",
-                        "uncommitted",
-                        "index",
-                    ],
+                    keywords: tr!("palette.keywords.stage_all"),
                     command: PaletteCommand::StageAll,
                     disabled: gated || !has_project || !has_work,
                 },
@@ -915,7 +907,7 @@ impl DiffslicerApp {
             files: false,
             directories: true,
             multiple: false,
-            prompt: Some("Open a repository folder".into()),
+            prompt: Some(tr!("project.pick_folder").into()),
         });
         let weak = weak.clone();
         cx.spawn(async move |cx| {
@@ -942,12 +934,12 @@ impl DiffslicerApp {
         self.generation += 1;
         let generation = self.generation;
         self.opening = Some(folder.clone());
-        self.opening_mood = fun_line();
+        self.opening_mood = fun_line_key();
         // The bar's first word while the open runs: the phases take
         // over from the first progress event.
         self.set_entry(
             Activity::OpenProject,
-            Some(&format!("Opening {}…", entity::display_name(&folder))),
+            Some(Status::Opening(entity::display_name(&folder))),
             cx,
         );
 
@@ -961,11 +953,7 @@ impl DiffslicerApp {
         }) {
             self.opening = None;
             self.set_entry(Activity::OpenProject, None, cx);
-            self.notify(
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            self.notify(Toast::Error, tr!("errors.worker"), cx);
             return;
         }
         Self::drain_open_progress(progress_rx, generation, cx);
@@ -1003,7 +991,7 @@ impl DiffslicerApp {
                     if app.generation != generation || app.opening.is_none() {
                         return false;
                     }
-                    app.set_entry(Activity::OpenProject, Some(open_progress_line(&phase)), cx);
+                    app.set_entry(Activity::OpenProject, Some(Status::OpenPhase(phase)), cx);
                     true
                 });
                 if !live {
@@ -1035,7 +1023,7 @@ impl DiffslicerApp {
                 self.notify(Toast::Error, err, cx);
             }
             _ => {
-                self.notify(Toast::Error, "the project open was lost — try again", cx);
+                self.notify(Toast::Error, tr!("project.open_lost"), cx);
             }
         }
     }
@@ -1081,7 +1069,7 @@ impl DiffslicerApp {
             })
         });
         let Ok(project) = created else {
-            self.notify(Toast::Error, "the window closed underneath us", cx);
+            self.notify(Toast::Error, tr!("errors.window_closed"), cx);
             return;
         };
         let weak_self = project.downgrade();
@@ -1093,7 +1081,11 @@ impl DiffslicerApp {
         // root's own update, and the screen setting it through the
         // root's handle would nest into it.
         if project.update(cx, |project, cx| project.fetch_pull_requests(cx)) {
-            self.set_entry(Activity::PullRequests, Some("Fetching pull requests…"), cx);
+            self.set_entry(
+                Activity::PullRequests,
+                Some(Status::Label("project.fetching")),
+                cx,
+            );
         }
         // The root keeps the page beyond the stack: the sidebar's
         // current-project item navigates back to it even after the
@@ -1129,7 +1121,7 @@ impl DiffslicerApp {
                 self.config = config;
                 self.config_path = path;
             }
-            Err(err) => self.notify(Toast::Error, format!("cannot reload the config: {err}"), cx),
+            Err(err) => self.notify(Toast::Error, tr!("config.reload_failed", err = err), cx),
         }
         self.gate_missing = config::missing_fields(&self.config);
         // The open project's splitters were built from the old config:
@@ -1146,7 +1138,11 @@ impl DiffslicerApp {
             config: self.config.clone(),
             reply: tx,
         }) {
-            self.set_entry(Activity::Reconfigure, Some("Applying settings…"), cx);
+            self.set_entry(
+                Activity::Reconfigure,
+                Some(Status::Label("settings.applying")),
+                cx,
+            );
             cx.spawn(async move |this: WeakEntity<Self>, cx| {
                 // The rebuild's answer — or the worker's absence — both
                 // end the wait: a dropped reply means the worker went
@@ -1190,7 +1186,11 @@ impl DiffslicerApp {
             return;
         };
         if project.update(cx, |project, cx| project.fetch_pull_requests(cx)) {
-            self.set_entry(Activity::PullRequests, Some("Fetching pull requests…"), cx);
+            self.set_entry(
+                Activity::PullRequests,
+                Some(Status::Label("project.fetching")),
+                cx,
+            );
         }
     }
 
@@ -1205,16 +1205,16 @@ impl DiffslicerApp {
                 for update in updates {
                     let message = match update {
                         PullRequestUpdate::HeadMoved { number } => {
-                            format!("New commits on pull request #{number}")
+                            tr!("project.new_commits", number = number)
                         }
                         PullRequestUpdate::Updated { number } => {
-                            format!("Pull request #{number} was updated")
+                            tr!("project.updated", number = number)
                         }
                         PullRequestUpdate::Opened { number } => {
-                            format!("New pull request #{number}")
+                            tr!("project.new_pr", number = number)
                         }
                         PullRequestUpdate::NoLongerOpen { number } => {
-                            format!("Pull request #{number} was merged or closed")
+                            tr!("project.closed", number = number)
                         }
                     };
                     self.notify(Toast::Info, message, cx);
@@ -1232,6 +1232,14 @@ impl DiffslicerApp {
         self.ui.theme = name.map(str::to_owned);
         self.ui.save();
         Self::apply_theme_pref(name, cx);
+    }
+
+    pub fn set_language(&mut self, id: &str, cx: &mut Context<Self>) {
+        let lang = crate::i18n::supported(id);
+        lang.clone_into(&mut self.ui.lang);
+        self.ui.save();
+        crate::i18n::apply(lang, cx);
+        cx.notify();
     }
 
     /// The diff style: persisted here; open review pages pick the setting
@@ -1928,7 +1936,7 @@ impl Render for DiffslicerApp {
                         // switch on the spot: no transition configured.
                         let column = v_flex().flex_1().min_w_0().h_full();
                         if self.opening.is_some() {
-                            column.child(ui::status::loading_pane(self.opening_mood.as_str(), cx))
+                            column.child(ui::status::loading_pane(tr!(self.opening_mood), cx))
                         } else {
                             column.child(
                                 NavStack::new(&stack)
@@ -1946,13 +1954,7 @@ impl Render for DiffslicerApp {
         // per activity, spinner and all; idle, it stands quiet. The
         // bar's left region stands always — the bar's own stand — and
         // the entries ride it while work does.
-        let busy_line = (!self.busy.is_empty()).then(|| {
-            self.busy
-                .iter()
-                .map(|entry| entry.text.as_str())
-                .collect::<Vec<_>>()
-                .join("  ·  ")
-        });
+        let busy_line = self.busy_line();
         let root = root.child(
             StatusBar::new().left(
                 h_flex()
@@ -1998,15 +2000,6 @@ impl Render for DiffslicerApp {
             self.hover_card_region = None;
             root
         }
-    }
-}
-
-/// An open phase as the status bar's line reads it.
-const fn open_progress_line(phase: &worker::OpenProgress) -> &'static str {
-    match phase {
-        worker::OpenProgress::ReadingProject => "Reading the project…",
-        worker::OpenProgress::MaterializingWorktree => "Creating the review worktree…",
-        worker::OpenProgress::CleaningUpPreviousSession => "Cleaning up the previous session…",
     }
 }
 
@@ -3350,7 +3343,11 @@ mod tests {
         // Busy: the entry's text stands on the bar.
         cx.update(|_window, cx| {
             app.update(cx, |app, cx| {
-                app.set_entry(Activity::PullRequests, Some("Fetching pull requests…"), cx);
+                app.set_entry(
+                    Activity::PullRequests,
+                    Some(Status::Label("project.fetching")),
+                    cx,
+                );
             });
         });
         settle(cx);
@@ -3378,7 +3375,7 @@ mod tests {
             app.update(cx, |app, cx| {
                 app.set_entry(
                     Activity::LspDownloads,
-                    Some("Downloading `rust-analyzer`…"),
+                    Some(Status::Downloading("rust-analyzer".into())),
                     cx,
                 );
             });

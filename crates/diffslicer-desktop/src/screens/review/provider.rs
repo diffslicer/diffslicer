@@ -160,15 +160,10 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::Publish, "Publishing review…".to_owned())),
+                bar: Some((Activity::Publish, "review.publishing")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.end_publish(cx);
-                    crate::app::toast(
-                        screen.weak.as_ref(),
-                        Toast::Error,
-                        "the review worker is gone — restart the app",
-                        cx,
-                    );
+                    crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
                 })),
                 on_outcome: Rc::new(move |screen: &mut Self, outcome, cx| {
                     screen.end_publish(cx);
@@ -210,7 +205,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not publish the review: {err}"),
+                                tr!("review.publish_failed", err = err),
                                 cx,
                             );
                         }
@@ -220,7 +215,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the publish was lost — try again",
+                                tr!("review.publish_lost"),
                                 cx,
                             );
                         }
@@ -274,12 +269,7 @@ impl ReviewScreen {
         };
         if !self.worker.send(job) {
             self.pr_action = None;
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
             cx.notify();
             return;
         }
@@ -296,7 +286,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not merge the pull request: {err}"),
+                                tr!("review.merge_failed", err = err),
                                 cx,
                             );
                         }
@@ -304,7 +294,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Success,
-                                "Pull request closed",
+                                tr!("review.closed"),
                                 cx,
                             );
                         }
@@ -312,7 +302,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not close the pull request: {err}"),
+                                tr!("review.close_failed", err = err),
                                 cx,
                             );
                         }
@@ -333,12 +323,7 @@ impl ReviewScreen {
     /// the root; the trip home is the back button's own, the page
     /// underneath — the picker — the landing spot.
     pub(super) fn note_pull_request_merged(&mut self, cx: &mut Context<Self>) {
-        crate::app::toast(
-            self.weak.as_ref(),
-            Toast::Success,
-            "Pull request merged",
-            cx,
-        );
+        crate::app::toast(self.weak.as_ref(), Toast::Success, tr!("review.merged"), cx);
         self.go_back(cx);
     }
 
@@ -372,11 +357,7 @@ impl ReviewScreen {
 /// The success toast a publish lands with: the review's own word, the
 /// published comments' count riding beside it.
 fn publish_message(published: usize) -> String {
-    match published {
-        0 => "Review submitted".to_owned(),
-        1 => "Review submitted — 1 comment published".to_owned(),
-        n => format!("Review submitted — {n} comments published"),
-    }
+    tr_count!("review.submitted", published)
 }
 
 #[cfg(test)]

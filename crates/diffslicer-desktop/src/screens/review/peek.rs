@@ -444,7 +444,7 @@ impl Render for PeekSheetView {
 /// The pane while the query is in flight: the animated logo and the
 /// word being looked up.
 fn loading_pane(word: &str, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
-    ui::status::loading_pane(format!("Looking up `{word}`…"), cx)
+    ui::status::loading_pane(tr!("peek.loading", word = word), cx)
 }
 
 /// The picker's list: one row per location — `path:line`, the name when
@@ -460,8 +460,8 @@ fn picker_pane(
     cx: &gpui_kit::App,
 ) -> gpui_kit::AnyElement {
     let what = match kind {
-        PeekKind::Definition => "Definitions",
-        PeekKind::References => "References",
+        PeekKind::Definition => tr!("peek.definitions"),
+        PeekKind::References => tr!("peek.references"),
     };
     div()
         .size_full()
@@ -474,14 +474,11 @@ fn picker_pane(
                 .py_2()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child(format!(
-                    "{what} of `{word}` — {} {}",
+                .child(tr_count!(
+                    "peek.locations",
                     rows.len(),
-                    if rows.len() == 1 {
-                        "location"
-                    } else {
-                        "locations"
-                    }
+                    what = what,
+                    word = word
                 )),
         )
         .child(div().flex_1().min_h_0().overflow_y_scrollbar().children(
@@ -604,7 +601,7 @@ fn file_pane(
             .into_any_element(),
         // An empty file carries no code to read.
         (None, Some(content)) if content.is_empty() => {
-            centered_text_pane("Empty file".to_owned(), cx)
+            centered_text_pane(tr!("peek.empty").to_owned(), cx)
         }
         (None, Some(content)) => {
             let mut highlights = file
@@ -675,7 +672,7 @@ impl PeekSheetView {
     /// looked up, the query's kind, or the file's path.
     fn header(&self, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
         let label = match &self.body {
-            PeekBody::Loading { word, .. } => format!("Looking up `{word}`…"),
+            PeekBody::Loading { word, .. } => tr!("peek.loading", word = word),
             PeekBody::Picker { .. } => String::new(),
             PeekBody::File(file) => file.path.to_string_lossy().into_owned(),
         };
@@ -757,12 +754,7 @@ pub(super) fn symbol_click(
     // shares with the checkout.
     if hit.position().side() == DiffSide::Original {
         entity::with_weak(weak, cx, |screen, cx| {
-            crate::app::toast(
-                screen.weak.as_ref(),
-                Toast::Error,
-                "go to definition works on the new side of the diff",
-                cx,
-            );
+            crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("peek.new_side"), cx);
         });
         return true;
     }
@@ -829,12 +821,7 @@ impl ReviewScreen {
             character: u32::try_from(character).unwrap_or(u32::MAX),
             reply: tx,
         }) {
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
             return None;
         }
         let deeper = !self.peek_hover.peek_sheets().is_empty();
@@ -898,7 +885,7 @@ impl ReviewScreen {
             path,
             reply: tx,
         }) {
-            self.peek_set_file_error(id, "the review worker is gone — restart the app", cx);
+            self.peek_set_file_error(id, tr!("errors.worker"), cx);
             return;
         }
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -1016,9 +1003,9 @@ impl ReviewScreen {
                 // references search never ran over it.
                 let word = view.read(cx).loading_word().unwrap_or_default().to_owned();
                 let message = if result.outside_project {
-                    format!("`{word}` is defined outside the project")
+                    tr!("peek.outside", word = word)
                 } else {
-                    format!("no definitions or references found for `{word}`")
+                    tr!("peek.no_results", word = word)
                 };
                 crate::app::toast(self.weak.as_ref(), Toast::Info, message, cx);
                 true
@@ -1067,12 +1054,7 @@ impl ReviewScreen {
             // The reply was dropped — the worker's drain replaced the
             // job — or the variant does not belong here.
             _ => {
-                crate::app::toast(
-                    self.weak.as_ref(),
-                    Toast::Error,
-                    "the peek was lost — try again",
-                    cx,
-                );
+                crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("peek.lost"), cx);
                 true
             }
         };
@@ -1103,10 +1085,10 @@ impl ReviewScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Info,
-                format!(
-                    "cannot jump to {}:{} — the diff does not carry that line",
-                    location.path.display(),
-                    location.line
+                tr!(
+                    "peek.jump_failed",
+                    path = location.path.display(),
+                    line = location.line
                 ),
                 cx,
             );
@@ -1174,8 +1156,11 @@ impl ReviewScreen {
                             });
                         }
                         Err(err) => {
-                            body.error =
-                                Some(format!("cannot render {}: {err}", body.path.display()));
+                            body.error = Some(tr!(
+                                "peek.render_failed",
+                                path = body.path.display(),
+                                err = err
+                            ));
                         }
                     }
                 });
@@ -1186,7 +1171,7 @@ impl ReviewScreen {
             }
             // The read was dropped or lost: the pane says so.
             _ => {
-                self.peek_set_file_error(id, "the file could not be read — try again", cx);
+                self.peek_set_file_error(id, tr!("peek.read_failed"), cx);
             }
         }
     }

@@ -67,7 +67,7 @@ impl ReviewScreen {
         if self.overview_comment_input.is_none() {
             let weak = self.weak_self.clone();
             self.overview_comment_input =
-                Some(cx.new(|cx| CommentInput::new(window, cx, "Write a comment…", weak)));
+                Some(cx.new(|cx| CommentInput::new(window, cx, "comments.write_comment", weak)));
         }
         // The screen's own handle rides the sheet: the view reads the
         // screen through it. A session without one stands no sheet —
@@ -186,10 +186,7 @@ impl Render for OverviewSheetView {
                 .flex_1()
                 .min_h_0()
                 .debug_selector(|| "overview-sheet-loading".to_owned())
-                .child(ui::status::loading_pane(
-                    "Fetching the pull request's overview…",
-                    cx,
-                ))
+                .child(ui::status::loading_pane(tr!("overview.loading"), cx))
                 .into_any_element(),
             // No answer ever landed: the fetch failed — the complaint
             // with the retry. The fetch toasts the API's complaint
@@ -255,7 +252,7 @@ fn overview_content(
             row = row.child(ui::copy::copy_button(
                 "overview-provenance-branch",
                 discussion.head_ref.clone(),
-                "Copy the branch name",
+                tr!("overview.copy_branch"),
             ));
         }
         column = column.child(row);
@@ -272,7 +269,7 @@ fn overview_content(
             avatar_url: discussion.author_avatar.as_deref(),
             created_at: &discussion.created_at,
             body: &discussion.body,
-            empty_note: Some("The author left the description blank."),
+            empty_note: Some(tr!("overview.no_description")),
             provider_kind,
             provider_host,
         },
@@ -502,12 +499,12 @@ fn overview_failure(weak: &WeakEntity<ReviewScreen>, cx: &App) -> gpui_kit::AnyE
             div()
                 .text_sm()
                 .text_color(cx.theme().muted_foreground)
-                .child("The overview could not be loaded."),
+                .child(tr!("overview.failed")),
         )
         .child(
             Button::new("overview-retry")
                 .debug_selector(|| "overview-retry".to_owned())
-                .label("Try again")
+                .label(tr!("common.try_again"))
                 .on_click(move |_, _, cx| {
                     entity::with_weak(Some(&weak_retry), cx, |screen, cx| {
                         screen.fetch_discussion(cx);
@@ -543,7 +540,7 @@ fn overview_composer_footer(
         .child(composer_box(
             "overview-comment",
             input,
-            "Comment",
+            tr!("common.comment"),
             move |cx| {
                 entity::with_weak(
                     Some(&weak_cancel),
@@ -576,14 +573,14 @@ fn overview_sheet_builder(
             .child(
                 div()
                     .debug_selector(|| "overview-sheet-title".to_owned())
-                    .child("Overview"),
+                    .child(tr!("overview.title")),
             )
             .when_some(number, |this, number| {
                 this.child(
                     div()
                         .text_sm()
                         .text_color(muted)
-                        .child(format!("PR#{number}")),
+                        .child(tr!("overview.number", number = number)),
                 )
             });
         sheet.title(title).child(view.clone())

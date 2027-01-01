@@ -44,10 +44,8 @@ type Landing<S> = dyn Fn(&mut S, Option<Outcome>, &mut Context<S>);
 /// What a crossing owes beyond the job itself, declared by the screen
 /// that dispatches it.
 pub struct Crossing<S> {
-    /// The bar entry to stand for the crossing: the activity and its
-    /// first word. `None` — the crossing rides quiet, the bar carries
-    /// nothing for it.
-    pub bar: Option<(Activity, String)>,
+    /// The activity and its translation key, if the job uses the status bar.
+    pub bar: Option<(Activity, &'static str)>,
     /// What the door owes when the worker is gone before the job rode:
     /// the stands taken down, the word spoken, the state reset — the
     /// crossing's business at the door. `None` — the door owes nothing,
@@ -81,8 +79,8 @@ where
         on_gone,
         on_outcome,
     } = crossing;
-    if let Some((activity, text)) = &bar {
-        activity::acquire(root, *activity, text, cx);
+    if let Some((activity, key)) = bar {
+        activity::acquire(root, activity, activity::Status::Label(key), cx);
     }
     if !worker.send(job) {
         // The worker is gone at the door: the entry never rode, the

@@ -22,23 +22,23 @@ const DEFAULT_CONFIG_TEMPLATE: &[u8] = include_bytes!("../../../config.default.t
 /// notifications; the app never refuses to start because of one.
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigError {
-    #[error("cannot determine the config directory (is HOME set?)")]
+    #[error("{}", tr!("config.no_dir"))]
     NoConfigDir,
-    #[error("config file not found: {path} (DIFFSLICER_CONFIG points at it — it must exist)")]
+    #[error("{}", tr!("config.missing", path = path.display()))]
     Missing { path: PathBuf },
-    #[error("cannot read config {path}: {source}")]
+    #[error("{}", tr!("config.read", path = path.display(), source = source))]
     Read {
         path: PathBuf,
         #[source]
         source: io::Error,
     },
-    #[error("invalid config {path}: {source}")]
+    #[error("{}", tr!("config.invalid", path = path.display(), source = source))]
     Parse {
         path: PathBuf,
         #[source]
         source: toml::de::Error,
     },
-    #[error("cannot write config {path}: {source}")]
+    #[error("{}", tr!("config.write", path = path.display(), source = source))]
     Write {
         path: PathBuf,
         #[source]
@@ -448,7 +448,7 @@ fn write_atomic(path: &Path, contents: &str) -> Result<(), ConfigError> {
     let Some(dir) = path.parent() else {
         return Err(ConfigError::Write {
             path: path.to_path_buf(),
-            source: io::Error::other("the config path has no parent directory"),
+            source: io::Error::other(tr!("config.parent")),
         });
     };
     let mut tmp = tempfile::NamedTempFile::new_in(dir).map_err(|source| ConfigError::Write {

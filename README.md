@@ -30,6 +30,26 @@ and later discussion.
 * GitHub, GitLab, and Gitea integration for forks, pull requests, and merge requests
 * Small token usage upon split
 
+### Desktop language
+
+Choose **Settings → UI settings → Appearance → Language** to change the
+interface and the language requested for new patch titles. The default is
+English (US), saved as `en-US` in `settings.json`. Labels for non-code and
+unassigned changes follow the interface language. Cached model titles stay
+as written until you choose **Regenerate split**.
+
+To add a language, copy [en-US.yml](./crates/diffslicer-desktop/locales/en-US.yml)
+to `<tag>.yml` in the same directory. Use the same IETF BCP 47 tag for the
+filename and the catalog's `id`, for example `en-GB`, `pt-BR` or `zh-Hant-TW`.
+Set `name` to the display name and translate the values, preserving the
+keys and `%{placeholders}`. The desktop discovers catalogs at build time.
+
+For counted messages, use the [i18next plural suffixes](https://www.i18next.com/translation-function/plurals)
+your language needs (`_zero`, `_one`, `_two`, `_few`, `_many`, `_other`).
+Use `%{count}` wherever the number appears. An explicit `_zero` overrides
+the normal rule for 0. If a form is missing, the desktop tries `_other`
+in the same catalog before falling back to English.
+
 
 ### Verification pass
 

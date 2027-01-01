@@ -51,8 +51,7 @@ impl LLMClient {
     /// caller's array, passed in by the caller and extended with the
     /// exchange this call makes. The client keeps no history of its
     /// own, so a split never sees another split's diffs or groupings —
-    /// the array starts empty per split and only the attempts inside
-    /// it accumulate.
+    /// only the attempts inside this split accumulate.
     pub async fn group_hunks(
         &self,
         msg: impl Into<Message>,

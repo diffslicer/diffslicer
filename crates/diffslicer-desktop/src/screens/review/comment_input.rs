@@ -146,10 +146,19 @@ impl CommentInput {
     pub(super) fn new(
         window: &mut Window,
         cx: &mut Context<Self>,
-        placeholder: impl Into<SharedString>,
+        placeholder: &'static str,
         weak: Option<WeakEntity<ReviewScreen>>,
     ) -> Self {
-        let input = cx.new(|cx| TextareaState::new(window, cx).placeholder(placeholder));
+        let input = cx.new(|cx| {
+            crate::i18n::observe_language_in(
+                window,
+                cx,
+                move |input: &mut TextareaState, window, cx| {
+                    input.set_placeholder(tr!(placeholder), window, cx);
+                },
+            );
+            TextareaState::new(window, cx).placeholder(tr!(placeholder))
+        });
         // The box's wake-up: neither a focus change nor a keystroke on
         // the text state wakes this entity on its own, so the
         // subscription re-renders the box on the cursor's entering and
@@ -399,10 +408,10 @@ impl CommentInput {
             }))
             .children([
                 Tab::new()
-                    .label("Write")
+                    .label(tr!("comments.write"))
                     .debug_selector(move || format!("comment-tab-write-{}", id.as_u64())),
                 Tab::new()
-                    .label("Preview")
+                    .label(tr!("comments.preview"))
                     .debug_selector(move || format!("comment-tab-preview-{}", id.as_u64())),
             ])
     }
@@ -446,7 +455,7 @@ impl CommentInput {
                         .debug_selector(move || format!("comment-preview-empty-{}", id.as_u64()))
                         .text_sm()
                         .text_color(muted)
-                        .child("Nothing to preview yet."),
+                        .child(tr!("comments.empty_preview")),
                 )
             })
             .when(!empty, |this| {
@@ -555,7 +564,7 @@ mod tests {
         cx.update(gpui_kit::init);
         cx.update(|cx| cx.set_reduce_motion(true));
         let (view, vcx) = cx.add_window_view(|window, cx| Harness {
-            input: cx.new(|cx| CommentInput::new(window, cx, "Write a reply…", None)),
+            input: cx.new(|cx| CommentInput::new(window, cx, "comments.write_reply", None)),
             away: cx.new(|cx| TextareaState::new(window, cx)),
             ref_row_1: cx.new(|cx| TextareaState::new(window, cx)),
             ref_row_2: cx.new(|cx| TextareaState::new(window, cx).rows(2)),
@@ -943,7 +952,7 @@ mod tests {
         // distinction under test is what the snap hides.
         cx.update(|cx| cx.set_reduce_motion(false));
         let (view, vcx) = cx.add_window_view(|window, cx| Harness {
-            input: cx.new(|cx| CommentInput::new(window, cx, "Write a reply…", None)),
+            input: cx.new(|cx| CommentInput::new(window, cx, "comments.write_reply", None)),
             away: cx.new(|cx| TextareaState::new(window, cx)),
             ref_row_1: cx.new(|cx| TextareaState::new(window, cx)),
             ref_row_2: cx.new(|cx| TextareaState::new(window, cx).rows(2)),

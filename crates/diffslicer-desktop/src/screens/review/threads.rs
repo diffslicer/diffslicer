@@ -333,15 +333,12 @@ impl ReviewScreen {
     /// with the jump to the comment one click away — a comment without
     /// an anchor line (a file-level thread's) stands the plain word.
     fn toast_new_comment(&self, comment: &ThreadComment, cx: &mut Context<Self>) {
-        let author = if comment.author.is_empty() {
-            String::new()
+        let file = entity::display_name(std::path::Path::new(&comment.path));
+        let message = if comment.author.is_empty() {
+            tr!("threads.new_comment_anonymous", file = file)
         } else {
-            format!("{} ", comment.author)
+            tr!("threads.new_comment", author = comment.author, file = file)
         };
-        let message = format!(
-            "New comment by {author}on {}",
-            entity::display_name(std::path::Path::new(&comment.path))
-        );
         // The jump rides the toast when the comment carries an anchor:
         // the card stands at the range's last line — a single-line
         // comment's range is the line alone.
@@ -362,7 +359,7 @@ impl ReviewScreen {
                 Button::new("jump-to-comment")
                     .small()
                     .ghost()
-                    .label("Jump to comment")
+                    .label(tr!("comments.jump"))
                     .on_click(move |_, _, cx| {
                         entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                             screen.jump_to_comment(&path, side, line, line, cx);
@@ -377,20 +374,25 @@ impl ReviewScreen {
     /// A newly submitted review's toast: the author and the verdict —
     /// approved, a request for changes, or a comment without one.
     fn toast_new_review(&self, review: &PullRequestReview, cx: &mut Context<Self>) {
-        let author = if review.author.is_empty() {
-            String::new()
-        } else {
-            format!("{} ", review.author)
-        };
         let verdict = match review.state {
-            diffslicer_git_providers::github::ReviewState::Approved => "approved",
-            diffslicer_git_providers::github::ReviewState::ChangesRequested => "requested changes",
-            _ => "commented",
+            diffslicer_git_providers::github::ReviewState::Approved => tr!("threads.approved"),
+            diffslicer_git_providers::github::ReviewState::ChangesRequested => {
+                tr!("threads.changes")
+            }
+            _ => tr!("threads.commented"),
         };
         crate::app::toast(
             self.weak.as_ref(),
             Toast::Info,
-            format!("New review by {author}— {verdict}"),
+            if review.author.is_empty() {
+                tr!("threads.new_review_anonymous", verdict = verdict)
+            } else {
+                tr!(
+                    "threads.new_review",
+                    author = review.author,
+                    verdict = verdict
+                )
+            },
             cx,
         );
     }
@@ -431,12 +433,7 @@ impl ReviewScreen {
         }) {
             // The worker is gone: the card reverts with the toast.
             self.feedback.revert_reply(seq);
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
             cx.notify();
             return;
         }
@@ -468,7 +465,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not post the reply: {err}"),
+                                tr!("threads.reply_failed", err = err),
                                 cx,
                             );
                         }
@@ -480,7 +477,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the reply was lost — try again",
+                                tr!("threads.reply_lost"),
                                 cx,
                             );
                         }
@@ -522,12 +519,7 @@ impl ReviewScreen {
             // The worker is gone: the removal reverts with the toast —
             // the refetch stands the comment back up.
             self.feedback.end_delete(database_id);
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
             self.fetch_threads(cx);
             return;
         }
@@ -551,7 +543,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not delete the comment: {err}"),
+                                tr!("comments.delete_failed", err = err),
                                 cx,
                             );
                             screen.fetch_threads(cx);
@@ -563,7 +555,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the deletion was lost — try again",
+                                tr!("comments.delete_lost"),
                                 cx,
                             );
                             screen.fetch_threads(cx);
@@ -588,7 +580,7 @@ impl ReviewScreen {
         cx: &mut Context<Self>,
     ) {
         let weak = self.weak_self.clone();
-        let input = cx.new(|cx| CommentInput::new(window, cx, "Write a comment…", weak));
+        let input = cx.new(|cx| CommentInput::new(window, cx, "comments.write_comment", weak));
         input.update(cx, |input, cx| {
             input.set_value(body, window, cx);
         });
@@ -661,12 +653,7 @@ impl ReviewScreen {
             if let Some((old, _)) = self.feedback.end_edit(database_id) {
                 self.feedback.set_comment_body(database_id, &old);
             }
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
             return;
         }
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -690,7 +677,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not edit the comment: {err}"),
+                                tr!("comments.edit_failed", err = err),
                                 cx,
                             );
                         }
@@ -704,7 +691,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the edit was lost — try again",
+                                tr!("comments.edit_lost"),
                                 cx,
                             );
                         }
@@ -743,12 +730,7 @@ impl ReviewScreen {
         }) {
             // The worker is gone: the flip reverts with the toast.
             self.feedback.flip_thread_resolved(&thread_id, !resolved);
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
             return;
         }
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -758,9 +740,9 @@ impl ReviewScreen {
                     let complaint = match outcome {
                         Some(worker::Outcome::ThreadResolved(Ok(()))) => None,
                         Some(worker::Outcome::ThreadResolved(Err(err))) => {
-                            Some(format!("could not resolve the thread: {err}"))
+                            Some(tr!("threads.resolve_failed", err = err))
                         }
-                        _ => Some("the resolve was lost — try again".to_owned()),
+                        _ => Some(tr!("threads.resolve_lost").to_owned()),
                     };
                     if let Some(message) = complaint {
                         // The refusal reverts the optimistic stand:
@@ -833,7 +815,7 @@ impl ReviewScreen {
         cx: &mut Context<Self>,
     ) {
         let weak = self.weak_self.clone();
-        let input = cx.new(|cx| CommentInput::new(window, cx, "Write a reply…", weak));
+        let input = cx.new(|cx| CommentInput::new(window, cx, "comments.write_reply", weak));
         input.focus_handle(cx).focus(window, cx);
         self.feedback.open_reply_draft(database_id, input);
         cx.notify();

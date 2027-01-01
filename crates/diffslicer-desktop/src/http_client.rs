@@ -92,7 +92,7 @@ impl HttpClient for ReqwestHttpClient {
         });
         Box::pin(async move {
             rx.await
-                .map_err(|_| anyhow::anyhow!("the HTTP request was cancelled"))?
+                .map_err(|_| anyhow::anyhow!(tr!("errors.request_cancelled")))?
         })
     }
 }

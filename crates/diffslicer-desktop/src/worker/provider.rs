@@ -580,7 +580,7 @@ async fn fetch_pull_requests(
     auth: AuthPaths,
 ) -> Result<Option<Vec<github::PullRequest>>, String> {
     if !project_open {
-        return Err("no project is open".to_owned());
+        return Err(tr!("errors.no_project").to_owned());
     }
     // The integration applies only with a forge origin the
     // repository's provider selection allows and a stored sign-in;
@@ -614,7 +614,7 @@ async fn fetch_pull_requests(
     let mut pulls = client
         .list_open_pull_requests(&remote)
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(crate::i18n::core_error)?;
     // The verdicts ride best-effort: the decisions' call failing
     // leaves the rows standing, their badges simply absent — the
     // list itself is the news, the verdicts its garnish. One call
@@ -648,7 +648,7 @@ async fn fetch_pull_request_discussion(
     client
         .fetch_pull_request_discussion(&remote, number)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The conversation comment posted on `repo`'s pull request
@@ -665,7 +665,7 @@ async fn post_pull_request_comment(
     client
         .post_pull_request_comment(&remote, number, body)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The conversation comment withdrawn from `repo`'s pull request —
@@ -682,7 +682,7 @@ async fn delete_conversation_comment(
     client
         .delete_conversation_comment(&remote, number, comment_id)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The conversation comment rewritten on `repo`'s pull request —
@@ -700,7 +700,7 @@ async fn update_conversation_comment(
     client
         .update_conversation_comment(&remote, number, comment_id, body)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The submitted reviews of `repo`'s pull request `number`: the
@@ -715,7 +715,7 @@ async fn fetch_pull_request_reviews(
     client
         .fetch_pull_request_reviews(&remote, number)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The review threads of `repo`'s pull request `number`: the
@@ -731,7 +731,7 @@ async fn fetch_review_threads(
     client
         .fetch_review_threads(&remote, number)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The Checks section's fetch of `repo`'s pull request `number`: the
@@ -748,7 +748,7 @@ async fn fetch_checks(repo: &std::path::Path, number: u64, auth: AuthPaths) -> C
         let sha = client
             .pull_request_head_sha(&remote, number)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(crate::i18n::core_error)?;
         Ok::<_, String>((client, remote, sha))
     }
     .await;
@@ -765,11 +765,11 @@ async fn fetch_checks(repo: &std::path::Path, number: u64, auth: AuthPaths) -> C
         checks: client
             .fetch_check_runs(&remote, &sha)
             .await
-            .map_err(|err| err.to_string()),
+            .map_err(crate::i18n::core_error),
         pending: client
             .fetch_pending_approvals(&remote, &sha)
             .await
-            .map_err(|err| err.to_string()),
+            .map_err(crate::i18n::core_error),
     }
 }
 
@@ -786,7 +786,7 @@ async fn fetch_check_logs(
     client
         .fetch_check_logs(&remote, check)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The run's approval: the gate a forge sets before a run from a
@@ -803,7 +803,7 @@ async fn approve_workflow_run(
     client
         .approve_workflow_run(&remote, run_id)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The re-run: the failed or cancelled checks re-run, every job or
@@ -820,7 +820,7 @@ async fn rerun_checks(
     client
         .rerun_checks(&remote, checks, failed_only)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The merge: pull request `number` merges into the branch it
@@ -846,7 +846,7 @@ async fn merge_pull_request(
     client
         .merge_pull_request(&remote, number, method)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The close: pull request `number` closes without merging — the
@@ -862,7 +862,7 @@ async fn close_pull_request(
     client
         .close_pull_request(&remote, number)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The thread's resolved stand: the forge's thread key on `repo`'s
@@ -880,7 +880,7 @@ async fn resolve_thread(
     client
         .set_review_thread_resolved(&remote, number, thread_id, resolved)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The reply's post: the text rides to the forge as a reply under
@@ -898,7 +898,7 @@ async fn reply_review_comment(
     client
         .reply_to_review_comment(&remote, number, comment_id, body)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The comment's withdrawal: the reviewer's own review comment
@@ -914,7 +914,7 @@ async fn delete_review_comment(
     client
         .delete_review_comment(&remote, number, comment_id)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The comment's edit: the reviewer's own review comment's body
@@ -931,7 +931,7 @@ async fn update_review_comment(
     client
         .update_review_comment(&remote, number, comment_id, body)
         .await
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The provider context every publish and fetch rides: the
@@ -946,18 +946,17 @@ async fn provider_context(
     auth: AuthPaths,
 ) -> Result<(GitProviderClient, RepoRef), String> {
     if git::remote_url(repo, git::GITHUB_REMOTE).is_none() {
-        return Err(format!(
-            "`{}` has no `{}` remote — only a forge repository can publish to its forge",
-            repo.display(),
-            git::GITHUB_REMOTE
+        return Err(tr!(
+            "errors.no_remote",
+            repo = repo.display(),
+            remote = git::GITHUB_REMOTE
         ));
     }
     let Some(remote) = git_providers::resolve(repo) else {
-        return Err(format!(
-            "the `{}` remote of `{}` is no forge repository diffslicer serves under its \
-             provider selection — comments can only be published to a forge",
-            git::GITHUB_REMOTE,
-            repo.display()
+        return Err(tr!(
+            "errors.unknown_remote",
+            remote = git::GITHUB_REMOTE,
+            repo = repo.display()
         ));
     };
     let token = match remote.kind {
@@ -970,10 +969,7 @@ async fn provider_context(
                 // A GitHub Enterprise instance signs in with a pasted
                 // token: no refresh grant, the stored token rides as-is.
                 let Some(auth) = github_auth::load_for_host(&remote.host) else {
-                    return Err(format!(
-                        "no GitHub sign-in is stored for {} — sign in from Settings → Git providers",
-                        remote.host
-                    ));
+                    return Err(tr!("errors.github_host", host = remote.host));
                 };
                 auth.access_token
             }
@@ -987,27 +983,21 @@ async fn provider_context(
                 // A self-hosted instance signs in with a pasted
                 // token: no refresh grant, the stored token rides as-is.
                 let Some(auth) = gitlab_auth::load_for_host(&remote.host) else {
-                    return Err(format!(
-                        "no GitLab sign-in is stored for {} — sign in from Settings → Git providers",
-                        remote.host
-                    ));
+                    return Err(tr!("errors.gitlab_host", host = remote.host));
                 };
                 auth.access_token
             }
         }
         ProviderKind::Gitea => {
             let Some(auth) = gitea_auth::load_for_host(&remote.host) else {
-                return Err(format!(
-                    "no Gitea sign-in is stored for {} — sign in from Settings → Git providers",
-                    remote.host
-                ));
+                return Err(tr!("errors.gitea_host", host = remote.host));
             };
             auth.access_token
         }
     };
     GitProviderClient::for_repo(&remote, token)
         .map(|client| (client, remote))
-        .map_err(|err| err.to_string())
+        .map_err(crate::i18n::core_error)
 }
 
 /// The stored GitHub sign-in at `auth_file` with its token
@@ -1019,16 +1009,14 @@ async fn provider_context(
 async fn current_github_auth(auth_file: Option<&std::path::Path>) -> Result<GithubAuth, String> {
     // No stored sign-in: there is nothing to work with.
     let Some(mut auth) = github_auth::load_at(auth_file) else {
-        return Err("no GitHub sign-in is stored — sign in from Settings → GitHub".to_owned());
+        return Err(tr!("errors.github_sign_in").to_owned());
     };
     let now = github_auth::unix_now();
     if !auth.needs_refresh(now) {
         return Ok(auth);
     }
     let Some(refresh_token) = auth.refresh_token.as_ref().map(SecretString::expose_secret) else {
-        return Err(
-            "the GitHub sign-in has expired — sign in again from Settings → GitHub".to_owned(),
-        );
+        return Err(tr!("errors.github_expired").to_owned());
     };
     match github::refresh_access_token(github::DEFAULT_CLIENT_ID, refresh_token).await {
         Ok(fresh) => {
@@ -1047,8 +1035,9 @@ async fn current_github_auth(auth_file: Option<&std::path::Path>) -> Result<Gith
             github_auth::store_at(auth_file, &auth);
             Ok(auth)
         }
-        Err(err) => Err(format!(
-            "the GitHub sign-in could not be refreshed — sign in again from Settings → GitHub ({err})"
+        Err(err) => Err(tr!(
+            "errors.github_refresh",
+            err = crate::i18n::core_error(err)
         )),
     }
 }
@@ -1064,16 +1053,14 @@ async fn current_gitlab_auth(
 ) -> Result<gitlab_auth::GitlabAuth, String> {
     // No stored sign-in: there is nothing to work with.
     let Some(mut auth) = gitlab_auth::load_at(auth_file) else {
-        return Err("no GitLab sign-in is stored — sign in from Settings → GitLab".to_owned());
+        return Err(tr!("errors.gitlab_sign_in").to_owned());
     };
     let now = gitlab_auth::unix_now();
     if !auth.needs_refresh(now) {
         return Ok(auth);
     }
     let Some(refresh_token) = auth.refresh_token.as_ref().map(SecretString::expose_secret) else {
-        return Err(
-            "the GitLab sign-in has expired — sign in again from Settings → GitLab".to_owned(),
-        );
+        return Err(tr!("errors.gitlab_expired").to_owned());
     };
     match gitlab::refresh_access_token(gitlab::DEFAULT_CLIENT_ID, refresh_token).await {
         Ok(fresh) => {
@@ -1092,8 +1079,9 @@ async fn current_gitlab_auth(
             gitlab_auth::store_at(auth_file, &auth);
             Ok(auth)
         }
-        Err(err) => Err(format!(
-            "the GitLab sign-in could not be refreshed — sign in again from Settings → GitLab ({err})"
+        Err(err) => Err(tr!(
+            "errors.gitlab_refresh",
+            err = crate::i18n::core_error(err)
         )),
     }
 }
@@ -1110,11 +1098,11 @@ async fn fetch_current_user(auth: AuthPaths) -> Result<ProviderUser, String> {
         let current = current_github_auth(auth.github.as_deref()).await?;
         let user = GitProviderClient::Github(
             github::GithubClient::try_new(current.access_token.clone())
-                .map_err(|err| err.to_string())?,
+                .map_err(crate::i18n::core_error)?,
         )
         .current_user()
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(crate::i18n::core_error)?;
         if stored.avatar_url.is_none() && user.avatar_url.is_some() {
             let mut refreshed = current;
             refreshed.login = Some(user.login.clone());
@@ -1126,11 +1114,11 @@ async fn fetch_current_user(auth: AuthPaths) -> Result<ProviderUser, String> {
     if gitlab_auth::load_at(auth.gitlab.as_deref()).is_some() {
         let current = current_gitlab_auth(auth.gitlab.as_deref()).await?;
         let user = GitProviderClient::Gitlab(
-            GitlabClient::try_new(current.access_token.clone()).map_err(|err| err.to_string())?,
+            GitlabClient::try_new(current.access_token.clone()).map_err(crate::i18n::core_error)?,
         )
         .current_user()
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(crate::i18n::core_error)?;
         if current.avatar_url.is_none() && user.avatar_url.is_some() {
             let mut refreshed = current;
             refreshed.login = Some(user.login.clone());
@@ -1170,7 +1158,7 @@ async fn fetch_current_user(auth: AuthPaths) -> Result<ProviderUser, String> {
             return Ok(user);
         }
     }
-    Err("no sign-in is stored — sign in from Settings → Git providers".to_owned())
+    Err(tr!("errors.sign_in").to_owned())
 }
 
 /// The review publish's body: run [`publish_to_provider`] on the
@@ -1211,7 +1199,7 @@ async fn publish_to_provider(
     let commit_id = client
         .pull_request_head_sha(&remote, number)
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(crate::i18n::core_error)?;
     if let Some((event, body)) = review {
         client
             .submit_review(
@@ -1223,7 +1211,7 @@ async fn publish_to_provider(
                 comments,
             )
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(crate::i18n::core_error)?;
         return Ok(());
     }
     // No review: every comment stands on its own — one post each, in
@@ -1232,7 +1220,14 @@ async fn publish_to_provider(
         client
             .create_review_comment(&remote, number, &commit_id, comment)
             .await
-            .map_err(|err| format!("comment {} of {}: {err}", ix + 1, comments.len()))?;
+            .map_err(|err| {
+                tr!(
+                    "errors.publish_comment",
+                    index = ix + 1,
+                    total = comments.len(),
+                    err = crate::i18n::core_error(err)
+                )
+            })?;
     }
     Ok(())
 }

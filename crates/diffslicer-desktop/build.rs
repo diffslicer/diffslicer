@@ -27,6 +27,7 @@ fn main() {
     // without any cargo would rescan the whole build root on every build.
     println!("cargo:rerun-if-changed=build.rs");
     println!("cargo:rerun-if-changed=Cargo.toml");
+    println!("cargo:rerun-if-changed=locales");
     println!("cargo:rerun-if-changed=icons/app/diffslicer.ico");
     // The release workflow stamps the version through DIFFSLICER_VERSION
     // instead of editing the manifest; a plain build falls back to the

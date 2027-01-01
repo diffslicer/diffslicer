@@ -70,7 +70,7 @@ pub(super) struct Session {
     /// stood by the pane while it runs — the status bar carries the
     /// dispatch's phases; the bar is the source of truth of what runs,
     /// the pane stands on the mood.
-    loading_mood: String,
+    loading_mood: &'static str,
     /// Whether the review job has been dispatched even once. Every
     /// review dispatches at once through [`start`](super::ReviewScreen::start) — a
     /// pull-request review's first open splits with the rest.
@@ -89,7 +89,7 @@ impl Default for Session {
             // The page stands on the spinner from the first paint —
             // the project screen dispatches the job behind it.
             loading: true,
-            loading_mood: crate::app::fun_line(),
+            loading_mood: crate::app::fun_line_key(),
             failed: None,
             blocked: None,
             base_fetching: false,
@@ -135,7 +135,7 @@ impl Session {
         self.loading = true;
         self.failed = None;
         self.blocked = None;
-        self.loading_mood = crate::app::fun_line();
+        self.loading_mood = crate::app::fun_line_key();
     }
 
     /// The dispatch is over: the spinner comes down, and its cancel
@@ -146,8 +146,8 @@ impl Session {
     }
 
     /// The loading pane's fun line, as the dispatch stood it.
-    pub(super) fn loading_mood(&self) -> &str {
-        &self.loading_mood
+    pub(super) fn loading_mood(&self) -> &'static str {
+        tr!(self.loading_mood)
     }
 
     /// A failed dispatch's message, standing with its retry.
@@ -345,12 +345,7 @@ impl ReviewScreen {
             notices: notices_tx,
             cancel: cancel.clone(),
         }) {
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review was lost — try again",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("review.lost"), cx);
             return;
         }
         self.session.stand_dispatch(cancel);
@@ -367,12 +362,7 @@ impl ReviewScreen {
             // The worker is gone — nothing can re-split: put the banner
             // back rather than show the stale diff as current.
             self.repo_watch.raise();
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
         }
         cx.notify();
     }
@@ -401,15 +391,10 @@ impl ReviewScreen {
             worker::Job::StageAll { repo, reply: tx },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::StageAll, "Staging changes…".to_owned())),
+                bar: Some((Activity::StageAll, "project.staging_changes")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.session.end_staging();
-                    crate::app::toast(
-                        screen.weak.as_ref(),
-                        Toast::Error,
-                        "the review worker is gone — restart the app",
-                        cx,
-                    );
+                    crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
                 })),
                 on_outcome: Rc::new(|screen: &mut Self, outcome, cx| {
                     screen.session.end_staging();
@@ -418,7 +403,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Success,
-                                "Staged the changes into the index",
+                                tr!("project.staged_changes"),
                                 cx,
                             );
                             // The leftovers stand in the index: the
@@ -429,7 +414,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("cannot stage the changes: {err}"),
+                                tr!("project.stage_failed", err = err),
                                 cx,
                             );
                         }
@@ -440,7 +425,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the stage-all job was lost — try again",
+                                tr!("project.stage_lost"),
                                 cx,
                             );
                         }
@@ -456,8 +441,7 @@ impl ReviewScreen {
         if !self.start(cx) {
             // The worker is gone: the pane stays up with the reason
             // rather than falling through to an empty state.
-            self.session
-                .note_failure("the review worker is gone — restart the app".to_owned());
+            self.session.note_failure(tr!("errors.worker").to_owned());
             cx.notify();
         }
     }
@@ -497,15 +481,10 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::BaseFetch, "Fetching the base branch…".to_owned())),
+                bar: Some((Activity::BaseFetch, "review.fetching_base")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.session.end_base_fetch();
-                    crate::app::toast(
-                        screen.weak.as_ref(),
-                        Toast::Error,
-                        "the review worker is gone — restart the app",
-                        cx,
-                    );
+                    crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
                 })),
                 on_outcome: Rc::new(|screen: &mut Self, outcome, cx| {
                     // The fetch's business ends with the answer,
@@ -520,7 +499,7 @@ impl ReviewScreen {
                                 crate::app::toast(
                                     screen.weak.as_ref(),
                                     Toast::Error,
-                                    "the review worker is gone — restart the app",
+                                    tr!("errors.worker"),
                                     cx,
                                 );
                             }
@@ -529,7 +508,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("cannot fetch the base branch: {err}"),
+                                tr!("review.base_failed", err = err),
                                 cx,
                             );
                         }
@@ -539,7 +518,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the base-branch fetch was lost — try again",
+                                tr!("review.base_lost"),
                                 cx,
                             );
                         }
@@ -573,7 +552,12 @@ impl ReviewScreen {
         // entry starts clean the same way: this dispatch's events set
         // their own, the first word standing until they do.
         activity::clear(self.weak.as_ref(), Activity::LspDownloads, cx);
-        activity::acquire(self.weak.as_ref(), Activity::Split, "Reviewing…", cx);
+        activity::acquire(
+            self.weak.as_ref(),
+            Activity::Split,
+            activity::Status::Label("review.reviewing"),
+            cx,
+        );
         cx.notify();
         Self::drain_progress(progress, generation, self.weak.clone(), cx);
         Self::drain_notices(notices, self.weak.clone(), cx);
@@ -630,8 +614,13 @@ impl ReviewScreen {
                     // bar carries the dispatch's stages.
                     if matches!(event, ReviewProgress::Split(SplitEvent::Completed)) {
                         activity::clear(screen.weak.as_ref(), Activity::Split, cx);
-                    } else if let Some(line) = super::view::progress_status_line(Some(&event)) {
-                        activity::acquire(screen.weak.as_ref(), Activity::Split, &line, cx);
+                    } else {
+                        activity::acquire(
+                            screen.weak.as_ref(),
+                            Activity::Split,
+                            activity::Status::Review(event),
+                            cx,
+                        );
                     }
                     cx.notify();
                     true
@@ -646,7 +635,7 @@ impl ReviewScreen {
 
     /// Drain a dispatch's notice channel into the status bar and
     /// toasts: the language-server auto-download reports its installs
-    /// here — the download under way stands on the bar (`Busy`, no
+    /// here — the download under way stands on the bar (`Downloading`, no
     /// toast), its ending takes the bar's entry down and toasts (errors
     /// stick with the Copy action, infos fade). The root's handle rides
     /// along: a screen that died mid-download still owes the bar its
@@ -661,42 +650,22 @@ impl ReviewScreen {
     ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             while let Some(notice) = notices.next().await {
-                match this.upgrade() {
-                    Some(screen) => {
-                        screen.update(cx, |screen, cx| match notice {
-                            // Activity under way: the bar carries it —
-                            // no toast, the bar says it.
-                            Notice::Busy(text) => {
-                                activity::acquire(
-                                    screen.weak.as_ref(),
-                                    Activity::LspDownloads,
-                                    &text,
-                                    cx,
-                                );
-                            }
-                            // The install ended: the bar's entry goes,
-                            // and the ending toasts.
-                            notice => {
-                                activity::clear(screen.weak.as_ref(), Activity::LspDownloads, cx);
-                                let (toast, message) = if notice.is_error() {
-                                    (Toast::Error, notice.message())
-                                } else {
-                                    (Toast::Info, notice.message())
-                                };
-                                crate::app::toast(screen.weak.as_ref(), toast, message, cx);
-                            }
-                        });
+                let (toast, message) = match notice {
+                    Notice::Downloading { server } => {
+                        activity::acquire(
+                            weak_root.as_ref(),
+                            Activity::LspDownloads,
+                            activity::Status::Downloading(server),
+                            cx,
+                        );
+                        continue;
                     }
-                    None => {
-                        // The screen is gone: the bar's entry is still
-                        // this notice's to manage — Busy stands it up,
-                        // the ending takes it down.
-                        if let Notice::Busy(text) = &notice {
-                            activity::acquire(weak_root.as_ref(), Activity::LspDownloads, text, cx);
-                        } else {
-                            activity::clear(weak_root.as_ref(), Activity::LspDownloads, cx);
-                        }
-                    }
+                    Notice::Error(message) => (Toast::Error, message),
+                    Notice::Info(message) => (Toast::Info, message),
+                };
+                activity::clear(weak_root.as_ref(), Activity::LspDownloads, cx);
+                if this.upgrade().is_some() {
+                    crate::app::toast(weak_root.as_ref(), toast, message, cx);
                 }
             }
         })
@@ -766,14 +735,8 @@ impl ReviewScreen {
                 crate::app::toast(self.weak.as_ref(), Toast::Error, message, cx);
             }
             _ => {
-                self.session
-                    .note_failure("the review was lost — try again".to_owned());
-                crate::app::toast(
-                    self.weak.as_ref(),
-                    Toast::Error,
-                    "the review was lost — try again",
-                    cx,
-                );
+                self.session.note_failure(tr!("review.lost").to_owned());
+                crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("review.lost"), cx);
             }
         }
         cx.notify();

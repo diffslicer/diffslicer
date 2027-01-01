@@ -121,8 +121,8 @@ pub(super) fn comment_action_row(
                 .debug_selector(move || format!("{prefix}-reply-{id}"))
                 .ghost()
                 .xsmall()
-                .label("Reply")
-                .tooltip("Reply to this comment on GitHub")
+                .label(tr!("common.reply"))
+                .tooltip(tr!("comments.reply_hint"))
                 .on_click(move |_, window, cx| {
                     entity::with_weak(weak_reply.as_ref(), cx, move |screen, cx| match surface {
                         CommentSurface::Thread => screen.start_reply(id, window, cx),
@@ -152,8 +152,8 @@ pub(super) fn comment_action_row(
                 .debug_selector(move || format!("{prefix}-edit-{id}"))
                 .ghost()
                 .xsmall()
-                .label("Edit")
-                .tooltip("Edit this comment on GitHub")
+                .label(tr!("common.edit"))
+                .tooltip(tr!("comments.edit_hint"))
                 .on_click(move |_, window, cx| {
                     let edit_body = edit_body.clone();
                     entity::with_weak(weak_edit.as_ref(), cx, move |screen, cx| match surface {
@@ -174,8 +174,8 @@ pub(super) fn comment_action_row(
                 .debug_selector(move || format!("{prefix}-delete-{id}"))
                 .ghost()
                 .xsmall()
-                .label("Delete")
-                .tooltip("Delete this comment on GitHub")
+                .label(tr!("common.delete"))
+                .tooltip(tr!("comments.delete_hint"))
                 .on_click(move |_, _, cx| {
                     entity::with_weak(weak_delete.as_ref(), cx, move |screen, cx| match surface {
                         CommentSurface::Overview => {
@@ -220,7 +220,7 @@ pub(super) fn comment_copy_control(
         crate::ui::copy::copy_button(
             format!("{prefix}-copy-{id}"),
             body.to_owned(),
-            "Copy this comment",
+            tr!("comments.copy"),
         )
         .into_any_element()
     })
@@ -254,7 +254,7 @@ pub(super) fn composer_box(
         .debug_selector(move || cancel_id)
         .ghost()
         .small()
-        .label("Cancel")
+        .label(tr!("common.cancel"))
         .on_click(move |_, _, cx| cancel(cx));
     // The save handler rides the button and the Ctrl+Enter binding
     // alike: one handler, two doors in — it stands shared between them.
@@ -296,7 +296,7 @@ pub(super) fn draft_composer(
     composer_box(
         "comment",
         input,
-        "Save",
+        tr!("common.save"),
         move |cx| {
             entity::with_weak(weak_cancel.as_ref(), cx, ReviewScreen::cancel_draft);
         },
@@ -325,7 +325,7 @@ pub(super) fn reply_composer(
     composer_box(
         &id_base,
         input,
-        "Reply",
+        tr!("common.reply"),
         move |cx| {
             entity::with_weak(weak_cancel.as_ref(), cx, |screen, cx| match surface {
                 CommentSurface::Thread => screen.cancel_reply(cx),
@@ -364,7 +364,7 @@ pub(super) fn edit_composer(
     composer_box(
         &id_base,
         input,
-        "Save",
+        tr!("common.save"),
         move |cx| {
             entity::with_weak(weak_cancel.as_ref(), cx, |screen, cx| match surface {
                 CommentSurface::Thread => screen.cancel_edit(cx),

@@ -5,7 +5,7 @@
 use std::fs;
 use std::path::Path;
 
-use diffslicer_core::SplitChunk;
+use diffslicer_core::{ChunkKind, SplitChunk};
 
 use crate::error::CliError;
 
@@ -13,7 +13,11 @@ use crate::error::CliError;
 pub fn write_chunks(dir: &Path, chunks: &[SplitChunk]) -> Result<(), CliError> {
     fs::create_dir_all(dir)?;
     for (index, chunk) in chunks.iter().enumerate() {
-        let slug = slugify(&chunk.title);
+        let slug = slugify(match chunk.kind {
+            ChunkKind::Model => &chunk.title,
+            ChunkKind::NonCode => "Non-code changes",
+            ChunkKind::Unassigned => "Unassigned changes",
+        });
         // A title with no alphanumeric character at all still gets a name.
         let slug = if slug.is_empty() { "chunk" } else { &slug };
         let path = dir.join(format!("{index}-{slug}.diff"));
@@ -51,6 +55,7 @@ mod tests {
 
     fn chunk(title: &str, diff: &str) -> SplitChunk {
         SplitChunk {
+            kind: ChunkKind::Model,
             title: title.to_owned(),
             diff: diff.to_owned(),
             diff_without_tests: String::new(),
@@ -77,7 +82,14 @@ mod tests {
             chunk("Add validation", "first\n"),
             // Same slug as the first — the index prefix keeps them apart.
             chunk("add  validation", "second\n"),
-            chunk("Non-code changes", "third\n"),
+            SplitChunk {
+                kind: ChunkKind::NonCode,
+                ..chunk("", "third\n")
+            },
+            SplitChunk {
+                kind: ChunkKind::Unassigned,
+                ..chunk("", "fourth\n")
+            },
         ];
 
         write_chunks(dir.path(), &chunks).expect("written");
@@ -101,6 +113,7 @@ mod tests {
                 "0-add-validation.diff",
                 "1-add-validation.diff",
                 "2-non-code-changes.diff",
+                "3-unassigned-changes.diff",
             ]
         );
         assert_eq!(

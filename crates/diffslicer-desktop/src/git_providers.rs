@@ -71,8 +71,8 @@ impl RepoProviderSelection {
     #[must_use]
     pub fn label(&self) -> String {
         match self {
-            Self::Auto => "Auto-detect".to_owned(),
-            Self::Disabled => "Disabled".to_owned(),
+            Self::Auto => tr!("project.auto").to_owned(),
+            Self::Disabled => tr!("project.disabled").to_owned(),
             Self::Instance(id) => {
                 instance_by_id(id).map_or_else(|| id.clone(), |instance| instance.name)
             }
@@ -388,9 +388,7 @@ fn run_token_sign_in(
     token: &SecretString,
 ) {
     let Some(runtime) = sign_in_runtime() else {
-        let _ = tx.unbounded_send(Err(
-            "the provider sign-in cannot start its runtime".to_owned()
-        ));
+        let _ = tx.unbounded_send(Err(tr!("settings.git.runtime").to_owned()));
         return;
     };
     let event = match runtime.block_on(validate_sign_in(instance, token)) {
@@ -398,7 +396,7 @@ fn run_token_sign_in(
             store_token_sign_in(instance, token, &sign_in);
             Ok(sign_in)
         }
-        Err(err) => Err(err.to_string()),
+        Err(err) => Err(crate::i18n::core_error(err)),
     };
     let _ = tx.unbounded_send(event);
 }
@@ -507,13 +505,10 @@ async fn require_scopes(
     if missing.is_empty() {
         return Ok(());
     }
-    Err(diffslicer_core::DiffslicerError::Provider(format!(
-        "the {} token lacks the {} scope{} diffslicer needs to publish reviews and comments — \
-         create a token with {} and sign in again",
-        instance.kind.as_str(),
-        missing.join("`, `"),
-        if missing.len() == 1 { "" } else { "s" },
-        missing.join(", "),
+    Err(diffslicer_core::DiffslicerError::Provider(tr!(
+        "settings.git.missing_scopes",
+        provider = instance.kind.as_str(),
+        scopes = missing.join(", ")
     )))
 }
 

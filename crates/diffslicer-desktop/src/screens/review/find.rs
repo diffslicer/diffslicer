@@ -53,11 +53,7 @@ impl ReviewScreen {
             input.read(cx).focus_handle(cx).focus(window, cx);
             return;
         }
-        let input = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
-            input.set_placeholder("Find in diff…", window, cx);
-            input
-        });
+        let input = cx.new(|cx| crate::i18n::search_input("review.find.placeholder", window, cx));
         let sub = cx.subscribe(&input, |screen, input, ev: &InputEvent, cx| {
             if matches!(ev, InputEvent::Change) {
                 screen.on_find_changed(&input, cx);

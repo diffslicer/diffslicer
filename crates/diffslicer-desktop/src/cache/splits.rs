@@ -269,6 +269,7 @@ mod tests {
 
     fn chunks(name: &str) -> Vec<SplitChunk> {
         vec![SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: name.to_owned(),
             diff: format!("diff --git a/{name}.txt b/{name}.txt\n+{name}\n"),
             diff_without_tests: String::new(),
@@ -570,6 +571,7 @@ mod tests {
         let cache_dir = dir.path();
         let repo = Path::new("/repos/alpha");
         let tricky = vec![SplitChunk {
+            kind: diffslicer_core::ChunkKind::Model,
             title: "тесты — «tests»".to_owned(),
             diff: "diff --git a/f.txt b/f.txt\n@@ -1 +1 @@\n-один\n+два\n\"quoted \\ line\"\n"
                 .to_owned(),

@@ -67,7 +67,7 @@ pub fn render(
         .child(nav_item(
             "sidebar-projects",
             IconName::List,
-            "Projects",
+            tr!("sidebar.projects"),
             active == SidebarPage::Projects,
             true,
             move |_, _, cx| projects(SidebarPage::Projects, cx),
@@ -75,7 +75,7 @@ pub fn render(
         .child(nav_item(
             "sidebar-project",
             IconName::Folder,
-            "Current project",
+            tr!("sidebar.current"),
             active == SidebarPage::Project,
             project_open,
             move |_, _, cx| project(SidebarPage::Project, cx),
@@ -83,7 +83,7 @@ pub fn render(
         .child(nav_item(
             "sidebar-settings",
             IconName::Settings,
-            "Settings",
+            tr!("settings.title"),
             active == SidebarPage::Settings,
             true,
             move |_, _, cx| settings(SidebarPage::Settings, cx),

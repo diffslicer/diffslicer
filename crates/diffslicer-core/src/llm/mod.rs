@@ -5,8 +5,10 @@
 //! for the subscription CLIs.
 
 mod client;
+mod prompt;
 mod providers;
 mod types;
 
 pub use client::LLMClient;
+pub use prompt::PromptConfig;
 pub use types::{GroupResponse, GroupedPatch};
