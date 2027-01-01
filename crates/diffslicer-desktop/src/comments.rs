@@ -173,29 +173,37 @@ where
 {
     let mut out = String::new();
     for comment in comments {
-        let position = if comment.start == comment.end {
-            format!(
-                "{}:{} ({})",
-                comment.path,
-                comment.start,
-                side_name(comment.side)
-            )
-        } else {
-            format!(
-                "{}:{}-{} ({})",
-                comment.path,
-                comment.start,
-                comment.end,
-                side_name(comment.side)
-            )
-        };
-        let _ = writeln!(out, "{position}");
-        for line in comment.text.lines() {
-            let _ = writeln!(out, "{line}");
-        }
-        out.push('\n');
+        write_clipboard_comment(
+            &mut out,
+            &comment.path,
+            Some((comment.side, comment.start, comment.end)),
+            &comment.text,
+        );
     }
     out
+}
+
+/// Drafts and submitted reviews share the same clipboard format. A
+/// comment on the whole file has just the path above its text.
+pub fn write_clipboard_comment(
+    out: &mut String,
+    path: &str,
+    range: Option<(DiffSide, usize, usize)>,
+    text: &str,
+) {
+    out.push_str(path);
+    if let Some((side, start, end)) = range {
+        let _ = write!(out, ":{start}");
+        if start != end {
+            let _ = write!(out, "-{end}");
+        }
+        let _ = write!(out, " ({})", side_name(side));
+    }
+    out.push('\n');
+    for line in text.lines() {
+        let _ = writeln!(out, "{line}");
+    }
+    out.push('\n');
 }
 
 /// The filename digest's version: a future shape gets a new version and

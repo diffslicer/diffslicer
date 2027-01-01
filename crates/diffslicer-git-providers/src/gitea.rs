@@ -866,6 +866,12 @@ struct ApiReviewComment {
     old_line: Option<u32>,
     #[serde(default)]
     line: Option<u32>,
+    side: Option<String>,
+    start_line: Option<u32>,
+    start_side: Option<String>,
+    original_line: Option<u32>,
+    position: Option<u32>,
+    original_position: Option<u32>,
     #[serde(default)]
     in_reply_to_id: Option<u64>,
     #[serde(default)]
@@ -1076,16 +1082,26 @@ fn to_pull_request_review(
     }
 }
 
-const fn comment_side(comment: &ApiReviewComment) -> ReviewCommentSide {
-    if comment.old_line.is_some() && comment.new_line.is_none() {
-        ReviewCommentSide::Original
-    } else {
-        ReviewCommentSide::Modified
+fn comment_side(comment: &ApiReviewComment) -> ReviewCommentSide {
+    match comment.side.as_deref() {
+        Some("LEFT") => ReviewCommentSide::Original,
+        Some("RIGHT") => ReviewCommentSide::Modified,
+        _ if comment.new_line.is_some() => ReviewCommentSide::Modified,
+        _ if comment.old_line.is_some() => ReviewCommentSide::Original,
+        _ if comment.original_position.is_some_and(|n| n > 0) => ReviewCommentSide::Original,
+        _ => ReviewCommentSide::Modified,
     }
 }
 
 fn comment_line(comment: &ApiReviewComment) -> Option<u32> {
-    comment.new_line.or(comment.line).or(comment.old_line)
+    // Older versions use position and original_position for the two
+    // sides. On newer versions an absent line can mean a lost anchor.
+    let line = comment.line.or(comment.new_line).or(comment.old_line);
+    if comment.original_line.is_some_and(|n| n > 0) {
+        return line;
+    }
+    line.or_else(|| comment.position.filter(|&n| n > 0))
+        .or_else(|| comment.original_position.filter(|&n| n > 0))
 }
 
 fn review_comment_from_api(comment: ApiReviewComment) -> ReviewThreadComment {
@@ -1101,6 +1117,13 @@ fn review_comment_from_api(comment: ApiReviewComment) -> ReviewThreadComment {
         created_at: comment.created_at,
         path: comment.path,
         line,
+        start_line: comment.start_line.filter(|_| {
+            comment
+                .start_side
+                .as_deref()
+                .is_none_or(|start| start == side.as_str())
+        }),
+        file_level: line.is_none() && comment.original_line.unwrap_or_default() == 0,
         side,
     }
 }
@@ -1441,6 +1464,28 @@ mod tests {
         let converted = review_comment_from_api(comment);
         assert_eq!(converted.side, ReviewCommentSide::Original);
         assert_eq!(converted.line, Some(4));
+    }
+
+    #[test]
+    fn review_ranges_use_the_current_side_and_ignore_stale_positions() {
+        let comments: Vec<ApiReviewComment> = serde_json::from_str(
+            r#"[
+                {"id": 1, "line": 8, "start_line": 3, "side": "LEFT", "start_side": "LEFT"},
+                {"id": 2, "line": null, "original_line": 5, "position": 5},
+                {"id": 3, "position": 0, "original_position": 6},
+                {"id": 4, "path": "f.rs"}
+            ]"#,
+        )
+        .expect("review comments");
+        let comments: Vec<_> = comments.into_iter().map(review_comment_from_api).collect();
+        assert_eq!(comments[0].side, ReviewCommentSide::Original);
+        assert_eq!(comments[0].start_line, Some(3));
+        assert_eq!(comments[0].line, Some(8));
+        assert_eq!(comments[1].line, None);
+        assert!(!comments[1].file_level);
+        assert_eq!(comments[2].line, Some(6));
+        assert_eq!(comments[2].side, ReviewCommentSide::Original);
+        assert!(comments[3].file_level);
     }
 
     #[test]
