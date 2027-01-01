@@ -27,8 +27,8 @@
 use std::collections::{HashMap, HashSet};
 
 use gpui_kit::{
-    App, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement, Render, WeakEntity,
-    Window,
+    App, ClipboardItem, Context, Entity, Focusable as _, InteractiveElement as _, IntoElement,
+    Render, WeakEntity, Window,
     component::{
         ActiveTheme as _, Placement, Sizable as _, WindowExt as _,
         button::{Button, ButtonVariants as _},
@@ -49,6 +49,8 @@ use diffslicer_git_providers::github::{
 };
 
 use crate::{
+    app,
+    comments::write_clipboard_comment,
     entity,
     ui::{avatar, tag},
 };
@@ -80,8 +82,7 @@ const SHEET_FRACTION: f32 = 0.4;
 enum CommentPlacement {
     /// The split carries the anchor line — the comment jumps to it.
     Inline,
-    /// No chunk of the split carries the anchor line: it moved with a
-    /// re-split.
+    /// The provider dropped the anchor or no chunk carries its line.
     Outdated,
     /// No anchor line — a file-level comment, nowhere to jump to.
     Unanchored,
@@ -96,17 +97,6 @@ impl CommentPlacement {
             Self::Outdated => Some(ThreadPinReason::Outdated),
             Self::Inline | Self::Unanchored => None,
         }
-    }
-}
-
-/// The anchor's verdict: the split carries the line and the comment
-/// stands jumpable; the split lost it and the comment stands outdated;
-/// no anchor stands unanchored.
-const fn comment_placement(resolves: bool, anchored: bool) -> CommentPlacement {
-    match (anchored, resolves) {
-        (false, _) => CommentPlacement::Unanchored,
-        (true, true) => CommentPlacement::Inline,
-        (true, false) => CommentPlacement::Outdated,
     }
 }
 
@@ -314,10 +304,8 @@ struct SheetSnapshot {
     /// the screen's sheet-side draft, read once per render.
     reply_parent: Option<u64>,
     reply_input: Option<Entity<CommentInput>>,
-    /// Which of the messages' anchor lines the split's chunks still
-    /// carry — the verdict the jump and the outdated mark ride, keyed
-    /// by the comment's database ID.
-    resolves: HashMap<u64, bool>,
+    /// The tags, jumps and copy control share the same outdated verdict.
+    outdated: HashSet<u64>,
     /// The reviewer's stands over the messages' `<details>` blocks —
     /// the screen's own map, read once per render like the composer's.
     details_open: HashMap<String, bool>,
@@ -349,16 +337,21 @@ fn sheet_snapshot(screen: &ReviewScreen, review_id: u64) -> SheetSnapshot {
     let messages = review.as_ref().map_or_default(|review| {
         sheet_messages(review, threads, screen.feedback.optimistic_replies())
     });
-    // The anchor-resolve map: the verdict the jump and the outdated
-    // mark ride — computed once per render, off the split's raw diffs.
+    // Providers can drop the current line when a comment goes stale.
+    // File-level comments have no line by design.
+    let mut outdated: HashSet<u64> = review
+        .iter()
+        .flat_map(|review| &review.comments)
+        .filter(|comment| comment.line.is_none() && !comment.file_level)
+        .map(|comment| comment.id)
+        .collect();
+    // Check the whole split, including chunks outside the current view.
     let chunks: &[SplitChunk] = screen.diff_view.chunks().map_or(&[], Vec::as_slice);
-    let mut resolves: HashMap<u64, bool> = HashMap::new();
     for message in sheet_message_walk(&messages) {
-        if let (Some(id), Some((path, side, line))) = (message.database_id, &message.anchor) {
-            resolves.insert(
-                id,
-                thread_anchor_resolves(chunks, path, *side, *line as usize),
-            );
+        if let (Some(id), Some((path, side, line))) = (message.database_id, &message.anchor)
+            && !thread_anchor_resolves(chunks, path, *side, *line as usize)
+        {
+            outdated.insert(id);
         }
     }
     SheetSnapshot {
@@ -371,7 +364,7 @@ fn sheet_snapshot(screen: &ReviewScreen, review_id: u64) -> SheetSnapshot {
             .sheet_reply_draft()
             .map(|draft| draft.input.clone()),
         reviewer_avatar: screen.reviewer.avatar_url.clone(),
-        resolves,
+        outdated,
         details_open: screen.details_open.clone(),
         reviewer_login: screen.reviewer.login.clone(),
         edit_parent: screen
@@ -387,6 +380,54 @@ fn sheet_snapshot(screen: &ReviewScreen, review_id: u64) -> SheetSnapshot {
         review,
         messages,
     }
+}
+
+/// Use the review's submissions in order. The displayed message tree also
+/// includes later replies from other reviews and pending local replies.
+fn review_clipboard(review: &PullRequestReview, outdated: &HashSet<u64>) -> String {
+    let mut text = String::new();
+    if !review.body.trim().is_empty() {
+        text.push_str(review.body.trim_end_matches(['\r', '\n']));
+    }
+    for comment in &review.comments {
+        if outdated.contains(&comment.id) || comment.body.trim().is_empty() {
+            continue;
+        }
+        let range = comment.line.map(|end| {
+            let start = comment
+                .start_line
+                .filter(|&n| n > 0 && n < end)
+                .unwrap_or(end);
+            (side_of(comment.side), start as usize, end as usize)
+        });
+        if !text.is_empty() && !text.ends_with("\n\n") {
+            text.push_str("\n\n");
+        }
+        write_clipboard_comment(&mut text, &comment.path, range, &comment.body);
+    }
+    text
+}
+
+fn copy_review_button(text: String, weak: WeakEntity<ReviewScreen>) -> Button {
+    Button::new("review-sheet-copy-all")
+        .debug_selector(|| "review-sheet-copy-all".to_owned())
+        .ghost()
+        .small()
+        .icon(gpui_kit::assets::IconName::Copy)
+        .label("Copy all comments")
+        .tooltip("Copy the review message and comments, excluding outdated comments")
+        .accessibility_label("Copy all comments from this review")
+        .on_click(move |_, _, cx| {
+            cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
+            entity::with_weak(Some(&weak), cx, |screen, cx| {
+                app::toast(
+                    screen.weak.as_ref(),
+                    app::Toast::Success,
+                    "Review copied",
+                    cx,
+                );
+            });
+        })
 }
 
 // ----------------------------------------------------------------------
@@ -438,6 +479,11 @@ impl Render for ReviewSheetView {
         };
         let muted = cx.theme().muted_foreground;
         let weak_render = self.weak.clone();
+        let clipboard = snapshot
+            .review
+            .as_ref()
+            .map(|review| review_clipboard(review, &snapshot.outdated))
+            .filter(|text| !text.is_empty());
         let description = snapshot
             .review
             .as_ref()
@@ -445,6 +491,9 @@ impl Render for ReviewSheetView {
         v_flex()
             .size_full()
             .debug_selector(|| "review-sheet".to_owned())
+            .when_some(clipboard, |this, text| {
+                this.child(h_flex().px_3().pt_2().child(copy_review_button(text, weak)))
+            })
             .child(
                 div()
                     .flex_1()
@@ -510,7 +559,7 @@ fn sheet_message(
     // themselves before the Markdown reads them.
     let body = discussion::replace_emoji_shortcodes(&message.body);
     // The placement: the anchor's verdict over the split.
-    let placement = sheet_placement(message, snapshot);
+    let placement = sheet_placement(message, &snapshot.outdated);
     // The author line, the copy control and the jump's arrow riding at
     // its right — the copy at the message's top, the arrow in the
     // corner.
@@ -606,16 +655,14 @@ fn sheet_message(
 /// reaches every chunk of it, so the verdict rides the split's own
 /// carry — [`thread_anchor_resolves`] behind it — never the installed
 /// view's render.
-fn sheet_placement(message: &SheetMessage, snapshot: &SheetSnapshot) -> CommentPlacement {
-    if message.anchor.is_none() {
-        return comment_placement(false, false);
+fn sheet_placement(message: &SheetMessage, outdated: &HashSet<u64>) -> CommentPlacement {
+    if message.database_id.is_some_and(|id| outdated.contains(&id)) {
+        CommentPlacement::Outdated
+    } else if message.anchor.is_some() {
+        CommentPlacement::Inline
+    } else {
+        CommentPlacement::Unanchored
     }
-    let resolves = message
-        .database_id
-        .and_then(|id| snapshot.resolves.get(&id))
-        .copied()
-        .unwrap_or(false);
-    comment_placement(resolves, true)
 }
 
 /// The author line: the face (the reviewer's own for the in-flight
@@ -949,6 +996,8 @@ mod tests {
             created_at: "2026-12-24T10:00:00Z".to_owned(),
             path: "src/main.rs".to_owned(),
             line: Some(42),
+            start_line: None,
+            file_level: false,
             side: ReviewCommentSide::Modified,
         }
     }
@@ -1139,23 +1188,26 @@ mod tests {
         );
     }
 
-    /// The split's carry judges the placement: a chunk carries the
-    /// line and the comment stands jumpable; no chunk carries it,
-    /// outdated; no anchor, unanchored — whatever the installed view
-    /// renders, the jump carrying the view to the chunk that holds
-    /// the line.
     #[test]
-    fn the_split_carry_judges_the_placement() {
-        // The split carries the line: inline, and the comment jumps.
-        assert_eq!(comment_placement(true, true), CommentPlacement::Inline);
-        // The split lost the line: outdated.
-        assert_eq!(comment_placement(false, true), CommentPlacement::Outdated);
-        // No anchor at all: unanchored, whatever else stands.
-        assert_eq!(comment_placement(true, false), CommentPlacement::Unanchored);
+    fn a_lost_anchor_is_outdated_even_when_the_provider_removed_the_line() {
+        let review = review(1, vec![comment(10), anchored_comment(20, None)]);
+        let messages = sheet_messages(&review, &[], &[]);
+        let current = HashSet::new();
+        let outdated = HashSet::from([10, 20]);
         assert_eq!(
-            comment_placement(false, false),
+            sheet_placement(&messages[0], &current),
+            CommentPlacement::Inline
+        );
+        assert_eq!(
+            sheet_placement(&messages[1], &current),
             CommentPlacement::Unanchored
         );
+        for message in &messages {
+            assert_eq!(
+                sheet_placement(message, &outdated),
+                CommentPlacement::Outdated
+            );
+        }
     }
 
     /// The reason's tag: outdated wears its mark; the jumpable and the
@@ -1262,6 +1314,8 @@ mod tests {
             created_at: "2026-12-24T10:00:00Z".to_owned(),
             path: "f.txt".to_owned(),
             line,
+            start_line: None,
+            file_level: line.is_none(),
             side: ReviewCommentSide::Modified,
         }
     }
@@ -1617,6 +1671,109 @@ mod tests {
             cx.debug_bounds("review-sheet-message-optimistic-1")
                 .is_some(),
             "the optimistic card stands in the sheet"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn copy_all_includes_only_the_selected_reviews_current_comments(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (screen, cx) = sheet_over(cx);
+        let mut range = anchored_comment(10, Some(10));
+        range.start_line = Some(8);
+        range.body = "**Check** this\n:rocket:".to_owned();
+        let mut original = anchored_comment(12, Some(10));
+        original.side = ReviewCommentSide::Original;
+        let mut lost = anchored_comment(13, None);
+        lost.file_level = false;
+        let selected = review(
+            50,
+            vec![
+                range,
+                anchored_comment(100, Some(100)),
+                original,
+                lost,
+                anchored_comment(14, None),
+            ],
+        );
+        let other = review(51, vec![anchored_comment(15, Some(10))]);
+        screen.update(cx, |screen, cx| {
+            screen.note_reviews_landed(vec![other, selected], cx);
+        });
+        settle(cx);
+        let row = cx
+            .debug_bounds("review-sidebar-row-50")
+            .expect("selected review");
+        cx.simulate_click(row.center(), Modifiers::default());
+        settle(cx);
+        assert!(
+            cx.debug_bounds("review-sheet-message-11").is_some(),
+            "later reply is visible"
+        );
+        assert!(
+            cx.debug_bounds("review-sheet-tag-13").is_some(),
+            "lost anchor is outdated"
+        );
+        let copy = cx
+            .debug_bounds("review-sheet-copy-all")
+            .expect("copy all button");
+        cx.simulate_click(copy.center(), Modifiers::default());
+        settle(cx);
+        assert!(sheet_open(cx));
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some(concat!(
+                "The message.\n\n",
+                "f.txt:8-10 (modified)\n**Check** this\n:rocket:\n\n",
+                "f.txt:10 (original)\ncomment 12\n\n",
+                "f.txt\ncomment 14\n\n"
+            ))
+        );
+    }
+
+    #[test]
+    fn a_review_without_a_message_starts_with_the_first_position() {
+        let mut review = review(1, vec![comment(10), comment(11)]);
+        review.body.clear();
+        review.comments[0].body = " \n".to_owned();
+        assert_eq!(
+            review_clipboard(&review, &HashSet::new()),
+            "src/main.rs:42 (modified)\ncomment 11\n\n"
+        );
+    }
+
+    #[gpui_kit::test]
+    fn copy_all_tracks_an_open_reviews_message_and_disappears_when_empty(
+        cx: &mut gpui_kit::TestAppContext,
+    ) {
+        let (screen, cx) = sheet_over(cx);
+        let row = cx.debug_bounds("review-sidebar-row-50").expect("review");
+        cx.simulate_click(row.center(), Modifiers::default());
+        settle(cx);
+        let mut updated = review(50, vec![anchored_comment(100, Some(100))]);
+        updated.body = " \n".to_owned();
+        screen.update(cx, |screen, cx| {
+            screen.note_reviews_landed(vec![updated.clone()], cx);
+        });
+        settle(cx);
+        assert!(cx.debug_bounds("review-sheet-copy-all").is_none());
+        updated.body = "Just **the review**.".to_owned();
+        updated.comments.clear();
+        screen.update(cx, |screen, cx| {
+            screen.note_reviews_landed(vec![updated], cx);
+        });
+        settle(cx);
+        let copy = cx
+            .debug_bounds("review-sheet-copy-all")
+            .expect("message alone is copyable");
+        cx.simulate_click(copy.center(), Modifiers::default());
+        assert_eq!(
+            cx.read_from_clipboard()
+                .and_then(|item| item.text())
+                .as_deref(),
+            Some("Just **the review**.")
         );
     }
 

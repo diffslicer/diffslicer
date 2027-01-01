@@ -16,6 +16,11 @@ Here's the core loop for using it:
 4. Click "Copy comments" button and paste them to your LLM.
 5. Repeat from step 1
 
+To share feedback you received with an agent, open a review in **Reviews**
+and click **Copy all comments**. This copies the review message followed by
+its comments with file paths and line ranges, skipping outdated comments
+and later discussion.
+
 ### Main features
 
 * Split large diffs into small reviewables

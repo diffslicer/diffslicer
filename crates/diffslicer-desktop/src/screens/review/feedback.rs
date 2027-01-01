@@ -1560,6 +1560,8 @@ mod tests {
             created_at: "2026-12-24T10:00:00Z".to_owned(),
             path: "src/main.rs".to_owned(),
             line: Some(42),
+            start_line: None,
+            file_level: false,
             side: ReviewCommentSide::Modified,
         }
     }

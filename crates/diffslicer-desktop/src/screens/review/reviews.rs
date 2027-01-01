@@ -275,6 +275,8 @@ mod tests {
             created_at: "2026-12-24T10:00:00Z".to_owned(),
             path: path.to_owned(),
             line,
+            start_line: None,
+            file_level: line.is_none(),
             side: ReviewCommentSide::Modified,
         }
     }
