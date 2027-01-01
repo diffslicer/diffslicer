@@ -48,6 +48,9 @@ pub fn locale_fixture() -> rust_i18n::SimpleBackend {
             "fr-CA",
             "Français (Canada)",
             &[
+                // The only plural form the locale stands at: a category
+                // the catalog lacks falls back to it.
+                ("common.files_other", "%{count} fichier"),
                 ("project.staged", "modifications indexées"),
                 ("project.fetching", "Chargement des demandes…"),
                 ("review.patch.non_code", "Hors code"),
@@ -57,16 +60,6 @@ pub fn locale_fixture() -> rust_i18n::SimpleBackend {
                     "review.progress.fetching_pr",
                     "Chargement de la demande #%{number}…",
                 ),
-            ],
-        );
-        add(
-            "ru-RU",
-            "Русский",
-            &[
-                ("common.files_one", "%{count} файл"),
-                ("common.files_few", "%{count} файла"),
-                ("common.files_many", "%{count} файлов"),
-                ("threads.count_other", "Комментариев: %{count}"),
             ],
         );
         add(

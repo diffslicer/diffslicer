@@ -125,6 +125,7 @@ impl Default for UiSettings {
 impl UiSettings {
     /// Load from `cache_dir()/diffslicer-desktop/settings.json`; missing,
     /// unreadable, or corrupt falls back to the defaults.
+    #[cfg(not(test))]
     pub fn load() -> Self {
         let Some(path) = settings_path() else {
             return Self::default();
@@ -133,6 +134,14 @@ impl UiSettings {
             .ok()
             .and_then(|raw| serde_json::from_str::<Self>(&raw).ok())
             .unwrap_or_default()
+    }
+
+    /// Tests stand at the defaults whatever the machine's file carries — a
+    /// saved non-default language would otherwise render the app's text in
+    /// it under every test that builds the app.
+    #[cfg(test)]
+    pub fn load() -> Self {
+        Self::default()
     }
 
     pub fn save(&self) {

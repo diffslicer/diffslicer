@@ -235,6 +235,7 @@ mod tests {
         if !crate::testutil::isolated_locale() {
             return;
         }
+        // The shipped Russian catalog stands at its own rules and forms.
         gpui_kit::component::set_locale("ru-RU");
         for (n, expected) in [
             (0, "0 файлов"),
@@ -248,8 +249,12 @@ mod tests {
         ] {
             assert_eq!(tr_count!("common.files", n), expected);
         }
-        assert_eq!(tr_count!("threads.count", 1), "Комментариев: 1");
-        assert_eq!(tr_count!("threads.count", 2), "Комментариев: 2");
+        // The fixture's fr-CA stands at `files_other` alone: the category
+        // form its catalog lacks falls back to `_other`, and a key it
+        // carries no forms of at all falls back to English's rules.
+        gpui_kit::component::set_locale("fr-CA");
+        assert_eq!(tr_count!("common.files", 1), "1 fichier");
+        assert_eq!(tr_count!("common.files", 2), "2 fichier");
         assert_eq!(tr_count!("time.day", 21), "21 days ago");
         assert_eq!(tr_count!("review.submitted", 0), "Review submitted");
         assert_eq!(
