@@ -421,7 +421,8 @@ fn action_title(arg: &str) -> &str {
             id = Some(value.trim());
         }
     }
-    id.filter(|value| !value.is_empty()).unwrap_or("Action")
+    id.filter(|value| !value.is_empty())
+        .unwrap_or_else(|| tr!("logs.action"))
 }
 
 /// The indent one nesting depth of the log carries, in pixels: a
@@ -633,7 +634,7 @@ impl CheckSheetView {
         // standing neither stands nothing to fetch: the complaint takes
         // the sheet's place, a stored answer standing over it.
         if view.logs.is_none() && check.html_url.is_none() && check.check_suite_id.is_none() {
-            view.error = Some("this check carries nothing to read the logs of".to_owned());
+            view.error = Some(tr!("logs.no_job").to_owned());
             return view;
         }
         let repo = view.repo_root.clone();
@@ -644,7 +645,7 @@ impl CheckSheetView {
             reply: tx,
         }) {
             if view.logs.is_none() {
-                view.error = Some("the review worker is gone — restart the app".to_owned());
+                view.error = Some(tr!("errors.worker").to_owned());
             }
             return view;
         }
@@ -654,7 +655,7 @@ impl CheckSheetView {
         activity::acquire(
             view.app_weak.as_ref(),
             Activity::CheckLogs,
-            "Fetching logs…",
+            tr!("logs.fetching"),
             cx,
         );
         view.loading = view.logs.is_none();
@@ -730,8 +731,7 @@ impl CheckSheetView {
             // stands — reopening retries it.
             _ => {
                 if self.logs.is_none() {
-                    self.error =
-                        Some("the logs fetch was lost — reopen the sheet to retry".to_owned());
+                    self.error = Some(tr!("logs.lost").to_owned());
                 }
             }
         }
@@ -846,8 +846,8 @@ impl CheckSheetView {
                         .ghost()
                         .small()
                         .icon(gpui_kit::component::IconName::ExternalLink)
-                        .tooltip("Open on GitHub")
-                        .accessibility_label("Open the check's GitHub page")
+                        .tooltip(tr!("logs.github"))
+                        .accessibility_label(tr!("logs.github_label"))
                         .on_click(move |_, _, cx| {
                             cx.open_url(&url);
                         }),
@@ -871,14 +871,14 @@ impl CheckSheetView {
                     .ghost()
                     .small()
                     .icon(gpui_kit::assets::IconName::Copy)
-                    .tooltip("Copy the raw log")
-                    .accessibility_label("Copy the job's raw log text")
+                    .tooltip(tr!("logs.copy"))
+                    .accessibility_label(tr!("logs.copy_label"))
                     .on_click({
                         let text = text.clone();
                         let app = app.clone();
                         move |_, _, cx| {
                             cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
-                            app::toast(app.as_ref(), app::Toast::Success, "Logs copied", cx);
+                            app::toast(app.as_ref(), app::Toast::Success, tr!("logs.copied"), cx);
                         }
                     }),
             )
@@ -888,8 +888,8 @@ impl CheckSheetView {
                     .ghost()
                     .small()
                     .icon(gpui_kit::assets::IconName::Download)
-                    .tooltip("Download the raw log")
-                    .accessibility_label("Download the job's raw log text")
+                    .tooltip(tr!("logs.download"))
+                    .accessibility_label(tr!("logs.download_label"))
                     .on_click(move |_, _, cx| {
                         download_log(text.clone(), &suggested, app.clone(), cx);
                     }),
@@ -904,11 +904,11 @@ impl CheckSheetView {
     fn note_body(logs: &WorkflowJobLog, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
         let muted = cx.theme().muted_foreground;
         let (label, complaint) = if logs.status.eq_ignore_ascii_case("completed") {
-            ("Logs not available", logs.error.as_deref())
+            (tr!("logs.unavailable"), logs.error.as_deref())
         } else if logs.status.eq_ignore_ascii_case("in_progress") {
-            ("Still running — logs appear once the job finishes", None)
+            (tr!("logs.running"), None)
         } else {
-            ("Waiting", None)
+            (tr!("logs.waiting"), None)
         };
         div()
             .flex_1()
@@ -964,18 +964,13 @@ impl Render for CheckSheetView {
                 .gap_2()
                 .px_4()
                 .debug_selector(|| "check-sheet-error".to_owned())
-                .child(
-                    div()
-                        .text_sm()
-                        .text_color(muted)
-                        .child("The logs could not be loaded"),
-                )
+                .child(div().text_sm().text_color(muted).child(tr!("logs.failed")))
                 .child(div().text_xs().text_color(muted).child(error.to_owned()))
                 .child(
                     div()
                         .text_xs()
                         .text_color(muted.opacity(0.7))
-                        .child("Reopen the sheet to try again"),
+                        .child(tr!("logs.retry")),
                 )
                 .into_any_element()
         } else if let Some(logs) = self.logs.as_ref() {
@@ -1345,12 +1340,12 @@ fn download_log(
     cx.spawn(async move |cx| {
         if let Ok(Ok(Some(path))) = rx.await {
             match std::fs::write(&path, text.as_bytes()) {
-                Ok(()) => app::toast(app.as_ref(), app::Toast::Success, "Logs saved", cx),
+                Ok(()) => app::toast(app.as_ref(), app::Toast::Success, tr!("logs.saved"), cx),
                 Err(err) => {
                     app::toast(
                         app.as_ref(),
                         app::Toast::Error,
-                        format!("could not save the logs: {err}"),
+                        tr!("logs.save_failed", err = err),
                         cx,
                     );
                 }

@@ -303,7 +303,7 @@ impl ReviewScreen {
                 crate::app::toast(
                     self.weak.as_ref(),
                     Toast::Error,
-                    format!("cannot render the diff: {err}"),
+                    tr!("errors.diff", err = err),
                     cx,
                 );
                 return false;
@@ -570,7 +570,7 @@ impl ReviewScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Error,
-                format!("cannot reveal {path}"),
+                tr!("errors.reveal", path = path),
                 cx,
             );
             return;

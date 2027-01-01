@@ -81,29 +81,35 @@ impl LlmForm {
 /// The provider and reasoning options the dropdowns offer, in menu
 /// order: (variant, label). The dropdown round-trips the variant's
 /// config spelling ([`api_type_str`] / [`reasoning_str`]).
-const API_TYPE_OPTIONS: [(LLMApiType, &str); 4] = [
-    (LLMApiType::OpenAI, "OpenAI"),
-    // The core's spelling is `Anthropic` (sic) — the serde name is
-    // `"anthropic"`, the same one `config.default.toml` ships.
-    (LLMApiType::Anthropic, "Anthropic"),
-    // The Muse, signed in with a ChatGPT subscription: no API
-    // key or credits.
-    (LLMApiType::Codex, "Codex (ChatGPT subscription)"),
-    // Claude Code, signed in with a Claude subscription.
-    (LLMApiType::ClaudeCode, "Claude Code (subscription)"),
-];
-const REASONING_OPTIONS: [(Reasoning, &str); 6] = [
-    (Reasoning::Minimal, "Minimal"),
-    (Reasoning::Low, "Low"),
-    (Reasoning::Medium, "Medium"),
-    (Reasoning::High, "High"),
-    (Reasoning::XHigh, "XHigh"),
-    (Reasoning::Max, "Max"),
-];
-const CONTEXT_MODE_OPTIONS: [(ContextMode, &str); 2] = [
-    (ContextMode::Minimal, "Minimal"),
-    (ContextMode::Full, "Full"),
-];
+fn api_type_options() -> [(LLMApiType, &'static str); 4] {
+    [
+        (LLMApiType::OpenAI, "OpenAI"),
+        // The core's spelling is `Anthropic` (sic) — the serde name is
+        // `"anthropic"`, the same one `config.default.toml` ships.
+        (LLMApiType::Anthropic, "Anthropic"),
+        // The Muse, signed in with a ChatGPT subscription: no API
+        // key or credits.
+        (LLMApiType::Codex, tr!("settings.llm.codex")),
+        // Claude Code, signed in with a Claude subscription.
+        (LLMApiType::ClaudeCode, tr!("settings.llm.claude")),
+    ]
+}
+fn reasoning_options() -> [(Reasoning, &'static str); 6] {
+    [
+        (Reasoning::Minimal, tr!("settings.llm.minimal")),
+        (Reasoning::Low, tr!("settings.llm.low")),
+        (Reasoning::Medium, tr!("settings.llm.medium")),
+        (Reasoning::High, tr!("settings.llm.high")),
+        (Reasoning::XHigh, tr!("settings.llm.xhigh")),
+        (Reasoning::Max, tr!("settings.llm.max")),
+    ]
+}
+fn context_mode_options() -> [(ContextMode, &'static str); 2] {
+    [
+        (ContextMode::Minimal, tr!("diff.minimal")),
+        (ContextMode::Full, tr!("diff.full")),
+    ]
+}
 
 /// The provider as its config spelling — the serde rename the TOML uses.
 /// `api_type_spelling_matches_serde` pins it to the derive.
@@ -625,10 +631,7 @@ impl SettingsScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Error,
-                format!(
-                    "the LLM is not configured (missing: {}) — fill them in to continue",
-                    missing.join(", ")
-                ),
+                tr!("settings.llm.missing", fields = missing.join(", ")),
                 cx,
             );
             cx.notify();
@@ -637,7 +640,7 @@ impl SettingsScreen {
 
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
             if let Err(err) = config::save_llm(&root.config_path, &llm) {
-                root.notify(Toast::Error, format!("cannot save the config: {err}"), cx);
+                root.notify(Toast::Error, tr!("config.save_failed", err = err), cx);
                 return;
             }
             root.config_saved(cx);
@@ -657,7 +660,7 @@ impl SettingsScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Error,
-                "the timeouts must be positive numbers of seconds",
+                tr!("settings.lsp.invalid_timeouts"),
                 cx,
             );
             cx.notify();
@@ -666,7 +669,7 @@ impl SettingsScreen {
 
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
             if let Err(err) = config::save_lsp_timeouts(&root.config_path, startup, request) {
-                root.notify(Toast::Error, format!("cannot save the config: {err}"), cx);
+                root.notify(Toast::Error, tr!("config.save_failed", err = err), cx);
                 return;
             }
             root.config_saved(cx);
@@ -742,7 +745,7 @@ impl SettingsScreen {
         crate::app::toast(
             self.weak.as_ref(),
             Toast::Info,
-            format!("the {} sign-in is forgotten", forge.name()),
+            tr!("settings.git.forgotten", forge = forge.name()),
             cx,
         );
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
@@ -793,9 +796,13 @@ impl SettingsScreen {
                                     screen.weak.as_ref(),
                                     Toast::Success,
                                     login_for_toast.map_or_else(
-                                        || format!("signed in to {}", forge.name()),
+                                        || tr!("settings.git.signed_into", forge = forge.name()),
                                         |login| {
-                                            format!("signed in to {} as @{login}", forge.name())
+                                            tr!(
+                                                "settings.git.signed_into_as",
+                                                forge = forge.name(),
+                                                login = login
+                                            )
                                         },
                                     ),
                                     cx,
@@ -834,7 +841,7 @@ impl SettingsScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Error,
-                "enter a Gitea token first",
+                tr!("settings.git.no_token"),
                 cx,
             );
             return;
@@ -876,7 +883,7 @@ impl SettingsScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Error,
-                "enter the instance URL and a token first",
+                tr!("settings.git.required"),
                 cx,
             );
             return false;
@@ -885,7 +892,7 @@ impl SettingsScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Error,
-                format!("`{}` is not an http(s) instance URL", url.trim()),
+                tr!("settings.git.bad_url", url = url.trim()),
                 cx,
             );
             return false;
@@ -904,7 +911,7 @@ impl SettingsScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Error,
-                format!("{} is already a git provider instance", instance.host),
+                tr!("settings.git.duplicate", host = instance.host),
                 cx,
             );
             return false;
@@ -919,7 +926,7 @@ impl SettingsScreen {
                 crate::app::toast(
                     self.weak.as_ref(),
                     Toast::Error,
-                    "the type or URL changed — enter a token for the new instance",
+                    tr!("settings.git.token_required"),
                     cx,
                 );
                 return false;
@@ -939,7 +946,7 @@ impl SettingsScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 Toast::Success,
-                format!("the {} instance is updated", instance.name),
+                tr!("settings.git.updated", instance = instance.name),
                 cx,
             );
             entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
@@ -1012,11 +1019,17 @@ impl SettingsScreen {
                                 screen.weak.as_ref(),
                                 Toast::Success,
                                 sign_in.login.map_or_else(
-                                    || format!("signed in to {}", sign_in.instance.name),
+                                    || {
+                                        tr!(
+                                            "settings.git.signed_into",
+                                            forge = sign_in.instance.name
+                                        )
+                                    },
                                     |login| {
-                                        format!(
-                                            "signed in to {} as @{}",
-                                            sign_in.instance.name, login
+                                        tr!(
+                                            "settings.git.signed_into_as",
+                                            forge = sign_in.instance.name,
+                                            login = login
                                         )
                                     },
                                 ),
@@ -1045,7 +1058,7 @@ impl SettingsScreen {
         crate::app::toast(
             self.weak.as_ref(),
             Toast::Info,
-            format!("the {} sign-in is forgotten", instance.name),
+            tr!("settings.git.forgotten", forge = instance.name),
             cx,
         );
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
@@ -1068,7 +1081,7 @@ impl SettingsScreen {
         crate::app::toast(
             self.weak.as_ref(),
             Toast::Info,
-            format!("the {} instance is removed", instance.name),
+            tr!("settings.git.removed", instance = instance.name),
             cx,
         );
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
@@ -1101,7 +1114,7 @@ impl SettingsScreen {
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let outcome = rx
                 .await
-                .unwrap_or_else(|_| Err("the update check ended without an answer".to_owned()));
+                .unwrap_or_else(|_| Err(tr!("updates.check_lost").to_owned()));
             let Some(screen) = this.upgrade() else {
                 return;
             };
@@ -1111,7 +1124,7 @@ impl SettingsScreen {
                     crate::app::toast(
                         screen.weak.as_ref(),
                         Toast::Success,
-                        format!("diffslicer {} is up to date", update::current_version()),
+                        tr!("updates.current", version = update::current_version()),
                         cx,
                     );
                 }
@@ -1128,7 +1141,7 @@ impl SettingsScreen {
                     crate::app::toast(
                         screen.weak.as_ref(),
                         Toast::Info,
-                        format!("{latest} is available — the row below installs it"),
+                        tr!("updates.available", latest = latest),
                         cx,
                     );
                 }
@@ -1163,7 +1176,7 @@ impl SettingsScreen {
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             let outcome = rx
                 .await
-                .unwrap_or_else(|_| Err("the update install ended without an answer".to_owned()));
+                .unwrap_or_else(|_| Err(tr!("updates.install_lost").to_owned()));
             let Some(screen) = this.upgrade() else {
                 return;
             };
@@ -1175,7 +1188,7 @@ impl SettingsScreen {
                     crate::app::toast(
                         screen.weak.as_ref(),
                         Toast::Success,
-                        format!("diffslicer {version} is installed — restart diffslicer to run it"),
+                        tr!("updates.installed_toast", version = version),
                         cx,
                     );
                 }
@@ -1202,11 +1215,7 @@ impl SettingsScreen {
             && warmup.probe_delay_secs >= 0.0
             && warmup.symbolless_rounds >= 1;
         if !valid {
-            self.toast_error(
-                "the warmup timings must be non-negative numbers of seconds, \
-                 and the symbol-less rounds at least one",
-                cx,
-            );
+            self.toast_error(tr!("settings.lsp.invalid_warmup"), cx);
             cx.notify();
             return;
         }
@@ -1219,7 +1228,7 @@ impl SettingsScreen {
                 warmup.probe_delay_secs,
                 warmup.symbolless_rounds,
             ) {
-                root.notify(Toast::Error, format!("cannot save the config: {err}"), cx);
+                root.notify(Toast::Error, tr!("config.save_failed", err = err), cx);
                 return;
             }
             root.config_saved(cx);
@@ -1247,10 +1256,7 @@ impl SettingsScreen {
                         .iter()
                         .any(|other: &LspServerDraft| other.name == parsed.name)
                     {
-                        self.toast_error(
-                            format!("two servers are both named `{}`", parsed.name),
-                            cx,
-                        );
+                        self.toast_error(tr!("settings.lsp.duplicate", server = parsed.name), cx);
                         return;
                     }
                     drafts.push(parsed);
@@ -1264,7 +1270,7 @@ impl SettingsScreen {
 
         entity::with_weak(self.weak.as_ref(), cx, |root, cx| {
             if let Err(err) = config::save_lsp_servers(&root.config_path, &drafts) {
-                root.notify(Toast::Error, format!("cannot save the config: {err}"), cx);
+                root.notify(Toast::Error, tr!("config.save_failed", err = err), cx);
                 return;
             }
             root.config_saved(cx);
@@ -1287,11 +1293,11 @@ impl Render for SettingsScreen {
         // stands in rather than panic.
         let (config_path, gate_status) = entity::read_weak(self.weak.as_ref(), cx, |root| {
             let gate_status = if root.gate_missing.is_empty() {
-                "The LLM is configured — the gate is open.".to_owned()
+                tr!("settings.llm.ready").to_owned()
             } else {
-                format!(
-                    "Not configured yet (missing: {}) — the app stays here until it validates.",
-                    root.gate_missing.join(", ")
+                tr!(
+                    "settings.llm.incomplete",
+                    fields = root.gate_missing.join(", ")
                 )
             };
             (root.config_path.to_string_lossy().to_string(), gate_status)
@@ -1307,7 +1313,7 @@ impl Render for SettingsScreen {
                     div()
                         .text_lg()
                         .font_weight(gpui_kit::FontWeight::MEDIUM)
-                        .child("Settings"),
+                        .child(tr!("settings.title")),
                 ),
             )
             // Five pages: the search box would match a handful of
@@ -1351,49 +1357,44 @@ fn llm_page(
     gate_status: String,
     cx: &Context<SettingsScreen>,
 ) -> SettingPage {
-    SettingPage::new("LLM configuration")
+    SettingPage::new(tr!("settings.llm.title"))
         .icon(IconName::Bot)
         .default_open(true)
         .groups(vec![
-            SettingGroup::new().title("Provider").items(vec![
-                SettingItem::new(
-                    "Provider",
-                    form_dropdown(
-                        weak_self,
-                        option_pairs(&API_TYPE_OPTIONS, api_type_str),
-                        |form| api_type_str(form.backend.api_type()).into(),
-                        set_form_api_type,
-                    ),
-                )
-                .description(
-                    "The backend that groups hunks. Codex and Claude Code run \
-                     through their tools' subscription sign-ins — no API key \
-                     or credits.",
-                ),
-                SettingItem::new(
-                    "Reasoning level",
-                    form_dropdown(
-                        weak_self,
-                        option_pairs(&REASONING_OPTIONS, reasoning_str),
-                        |form| reasoning_str(form.backend.reasoning()).into(),
-                        |form, val| form.backend.set_reasoning(reasoning_from(&val)),
-                    ),
-                )
-                .description("How much the model reasons before answering."),
-                SettingItem::new(
-                    "Context mode",
-                    form_dropdown(
-                        weak_self,
-                        option_pairs(&CONTEXT_MODE_OPTIONS, context_mode_str),
-                        |form| context_mode_str(form.context_mode).into(),
-                        |form, val| form.context_mode = context_mode_from(&val),
-                    ),
-                )
-                .description(
-                    "What each hunk contributes to the grouping prompt: its touched \
-                     symbols (minimal), or the diff lines as well (full).",
-                ),
-            ]),
+            SettingGroup::new()
+                .title(tr!("settings.llm.provider"))
+                .items(vec![
+                    SettingItem::new(
+                        tr!("settings.llm.provider"),
+                        form_dropdown(
+                            weak_self,
+                            option_pairs(&api_type_options(), api_type_str),
+                            |form| api_type_str(form.backend.api_type()).into(),
+                            set_form_api_type,
+                        ),
+                    )
+                    .description(tr!("settings.llm.provider_hint")),
+                    SettingItem::new(
+                        tr!("settings.llm.reasoning"),
+                        form_dropdown(
+                            weak_self,
+                            option_pairs(&reasoning_options(), reasoning_str),
+                            |form| reasoning_str(form.backend.reasoning()).into(),
+                            |form, val| form.backend.set_reasoning(reasoning_from(&val)),
+                        ),
+                    )
+                    .description(tr!("settings.llm.reasoning_hint")),
+                    SettingItem::new(
+                        tr!("settings.llm.context"),
+                        form_dropdown(
+                            weak_self,
+                            option_pairs(&context_mode_options(), context_mode_str),
+                            |form| context_mode_str(form.context_mode).into(),
+                            |form, val| form.context_mode = context_mode_from(&val),
+                        ),
+                    )
+                    .description(tr!("settings.llm.context_hint")),
+                ]),
             backend_group(weak_self, api_type, api_key, config_path, gate_status, cx),
             SettingGroup::new().item(save_item(weak_self)),
         ])
@@ -1411,13 +1412,13 @@ fn backend_group(
     let cli = matches!(api_type, LLMApiType::Codex | LLMApiType::ClaudeCode);
     let mut items = vec![
         SettingItem::new(
-            "Model",
+            tr!("settings.llm.model"),
             form_text_field(weak_self, "llm-model", form_model, set_form_model),
         )
         .description(if cli {
-            "The model to run reviews with \u{2014} leave empty for the tool's own default."
+            tr!("settings.llm.model_default")
         } else {
-            "The model to run reviews with."
+            tr!("settings.llm.model_hint")
         }),
     ];
     match api_type {
@@ -1425,19 +1426,19 @@ fn backend_group(
             items.insert(
                 0,
                 SettingItem::new(
-                    "Base URL",
+                    tr!("settings.llm.base_url"),
                     form_text_field(weak_self, "llm-base-url", form_base_url, set_form_base_url),
                 )
-                .description("The endpoint's root URL."),
+                .description(tr!("settings.llm.base_url_hint")),
             );
             items.push(
-                SettingItem::new("API key", masked_field(api_key))
-                    .description("The credential sent to the endpoint."),
+                SettingItem::new(tr!("settings.llm.key"), masked_field(api_key))
+                    .description(tr!("settings.llm.key_hint")),
             );
         }
         LLMApiType::Codex => items.push(
             SettingItem::new(
-                "Profile",
+                tr!("settings.llm.profile"),
                 form_text_field(
                     weak_self,
                     "llm-profile",
@@ -1445,14 +1446,11 @@ fn backend_group(
                     set_form_cli_session,
                 ),
             )
-            .description(
-                "A codex profile (-p <profile>): a ~/.codex/<profile>.config.toml \
-                 layered over the base config. Leave empty for the base config.",
-            ),
+            .description(tr!("settings.llm.profile_hint")),
         ),
         LLMApiType::ClaudeCode => items.push(
             SettingItem::new(
-                "Settings file",
+                tr!("settings.llm.file"),
                 form_text_field(
                     weak_self,
                     "llm-settings",
@@ -1460,14 +1458,15 @@ fn backend_group(
                     set_form_cli_session,
                 ),
             )
-            .description(
-                "A --settings file for Claude Code \u{2014} e.g. one pointing it at a \
-                 third-party gateway. Leave empty for the default settings.",
-            ),
+            .description(tr!("settings.llm.file_hint")),
         ),
     }
     SettingGroup::new()
-        .title(if cli { "Model" } else { "Connection" })
+        .title(if cli {
+            tr!("settings.llm.model")
+        } else {
+            tr!("settings.llm.connection")
+        })
         .items(items)
         .footer(move |_window, _cx| {
             v_flex()
@@ -1476,7 +1475,7 @@ fn backend_group(
                     div()
                         .text_sm()
                         .text_color(muted)
-                        .child(format!("Config file: {config_path}")),
+                        .child(tr!("settings.llm.config_path", config_path = config_path)),
                 )
                 .child(div().text_sm().text_color(muted).child(gate_status.clone()))
         })
@@ -1490,39 +1489,32 @@ fn language_servers_page(
     cx: &Context<SettingsScreen>,
 ) -> SettingPage {
     let muted = cx.theme().muted_foreground;
-    SettingPage::new("Language servers")
+    SettingPage::new(tr!("settings.lsp.title"))
         .icon(IconName::Cpu)
-        .description(
-            "How long diffslicer waits for language servers to start and answer, \
-             and which servers it knows.",
-        )
+        .description(tr!("settings.lsp.description"))
         .groups(vec![
-            SettingGroup::new().title("Timeouts").items(vec![
-                SettingItem::new(
-                    "Startup timeout (seconds)",
-                    timeouts_number_field(
-                        weak_self,
-                        |form| form.startup_secs,
-                        |form, val| form.startup_secs = val,
-                    ),
-                )
-                .description(
-                    "Time a server process gets to start and finish its initialize \
-                     handshake — a cold rust-analyzer launch can take a while.",
-                ),
-                SettingItem::new(
-                    "Request timeout (seconds)",
-                    timeouts_number_field(
-                        weak_self,
-                        |form| form.request_secs,
-                        |form, val| form.request_secs = val,
-                    ),
-                )
-                .description(
-                    "Time every request after startup gets; a server that exceeds it \
-                     stops answering for the rest of the session.",
-                ),
-            ]),
+            SettingGroup::new()
+                .title(tr!("settings.lsp.timeouts"))
+                .items(vec![
+                    SettingItem::new(
+                        tr!("settings.lsp.startup"),
+                        timeouts_number_field(
+                            weak_self,
+                            |form| form.startup_secs,
+                            |form, val| form.startup_secs = val,
+                        ),
+                    )
+                    .description(tr!("settings.lsp.startup_hint")),
+                    SettingItem::new(
+                        tr!("settings.lsp.request"),
+                        timeouts_number_field(
+                            weak_self,
+                            |form| form.request_secs,
+                            |form, val| form.request_secs = val,
+                        ),
+                    )
+                    .description(tr!("settings.lsp.request_hint")),
+                ]),
             SettingGroup::new().item(save_timeouts_item(weak_self)),
             warmup_group(weak_self),
             SettingGroup::new().item(save_warmup_item(weak_self)),
@@ -1536,73 +1528,66 @@ fn language_servers_page(
 /// between probes, and how many clean-but-symbol-less rounds convince
 /// the probe the file defines nothing.
 fn warmup_group(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingGroup {
-    SettingGroup::new().title("Readiness warmup").items(vec![
-        SettingItem::new(
-            "Probe timeout (seconds)",
-            warmup_number_field(
-                weak_self,
-                NumberFieldOptions {
-                    min: 0.0,
-                    max: 3600.0,
-                    step: 0.5,
-                },
-                |form| form.timeout_secs,
-                |form, val| form.timeout_secs = val,
-            ),
-        )
-        .description(
-            "Time the whole readiness probe gets before diffslicer stops holding \
-             queries and lets them through to a possibly-empty answer.",
-        ),
-        SettingItem::new(
-            "Per-probe timeout (seconds)",
-            warmup_number_field(
-                weak_self,
-                NumberFieldOptions {
-                    min: 0.0,
-                    max: 300.0,
-                    step: 0.5,
-                },
-                |form| form.probe_timeout_secs,
-                |form, val| form.probe_timeout_secs = val,
-            ),
-        )
-        .description(
-            "Time a single probe request gets before it counts as \"not yet\" \
-             rather than a failure — a server busy indexing may not answer.",
-        ),
-        SettingItem::new(
-            "Probe delay (seconds)",
-            warmup_number_field(
-                weak_self,
-                NumberFieldOptions {
-                    min: 0.0,
-                    max: 60.0,
-                    step: 0.1,
-                },
-                |form| form.probe_delay_secs,
-                |form, val| form.probe_delay_secs = val,
-            ),
-        )
-        .description("Pause between probes — an index does not arrive between microseconds."),
-        SettingItem::new(
-            "Symbol-less rounds",
-            warmup_number_field(
-                weak_self,
-                NumberFieldOptions {
-                    min: 1.0,
-                    max: 100.0,
-                    step: 1.0,
-                },
-                |form| rounds_as_f64(form.symbolless_rounds),
-                |form, val| form.symbolless_rounds = rounds_from_f64(val),
-            ),
-        )
-        .description(
-            "How many clean-but-symbol-less rounds in a row convince the probe \
-             the file defines nothing to ask about.",
-        ),
-    ])
+    SettingGroup::new()
+        .title(tr!("settings.lsp.warmup"))
+        .items(vec![
+            SettingItem::new(
+                tr!("settings.lsp.timeout"),
+                warmup_number_field(
+                    weak_self,
+                    NumberFieldOptions {
+                        min: 0.0,
+                        max: 3600.0,
+                        step: 0.5,
+                    },
+                    |form| form.timeout_secs,
+                    |form, val| form.timeout_secs = val,
+                ),
+            )
+            .description(tr!("settings.lsp.timeout_hint")),
+            SettingItem::new(
+                tr!("settings.lsp.probe_timeout"),
+                warmup_number_field(
+                    weak_self,
+                    NumberFieldOptions {
+                        min: 0.0,
+                        max: 300.0,
+                        step: 0.5,
+                    },
+                    |form| form.probe_timeout_secs,
+                    |form, val| form.probe_timeout_secs = val,
+                ),
+            )
+            .description(tr!("settings.lsp.probe_timeout_hint")),
+            SettingItem::new(
+                tr!("settings.lsp.delay"),
+                warmup_number_field(
+                    weak_self,
+                    NumberFieldOptions {
+                        min: 0.0,
+                        max: 60.0,
+                        step: 0.1,
+                    },
+                    |form| form.probe_delay_secs,
+                    |form, val| form.probe_delay_secs = val,
+                ),
+            )
+            .description(tr!("settings.lsp.delay_hint")),
+            SettingItem::new(
+                tr!("settings.lsp.rounds"),
+                warmup_number_field(
+                    weak_self,
+                    NumberFieldOptions {
+                        min: 1.0,
+                        max: 100.0,
+                        step: 1.0,
+                    },
+                    |form| rounds_as_f64(form.symbolless_rounds),
+                    |form, val| form.symbolless_rounds = rounds_from_f64(val),
+                ),
+            )
+            .description(tr!("settings.lsp.rounds_hint")),
+        ])
 }
 
 /// The Git providers page: the preconfigured instances (GitHub and
@@ -1616,16 +1601,9 @@ fn git_providers_page(
     cx: &Context<SettingsScreen>,
 ) -> SettingPage {
     let muted = cx.theme().muted_foreground;
-    SettingPage::new("Git providers")
+    SettingPage::new(tr!("settings.git.title"))
         .icon(IconName::Github)
-        .description(
-            "Sign in to a git provider to unlock the pull-request list on \
-             its repositories. The preconfigured instances are ready to \
-             sign in to; add a custom instance for GitHub Enterprise, a \
-             self-hosted GitLab or Gitea. A repository uses a provider \
-             only when its per-repo setting names it (or auto-detects \
-             GitHub and GitLab) — see the project screen.",
-        )
+        .description(tr!("settings.git.description"))
         .groups(vec![
             device_auth_group(Forge::Github, weak_self, muted),
             device_auth_group(Forge::Gitlab, weak_self, muted),
@@ -1656,12 +1634,12 @@ fn device_auth_group(
 
             match view {
                 DeviceAuthView::SignedOut => v_flex().gap_2().child(status_line(
-                    "Not signed in",
+                    tr!("settings.git.signed_out"),
                     Some(sign_in_button(forge, weak.clone())),
                     muted,
                 )),
                 DeviceAuthView::Starting => v_flex().gap_2().child(status_line(
-                    &format!("Starting the {} sign-in…", forge.name()),
+                    &tr!("settings.git.starting", forge = forge.name()),
                     None::<Button>,
                     muted,
                 )),
@@ -1671,14 +1649,14 @@ fn device_auth_group(
                 } => v_flex()
                     .gap_2()
                     .child(status_line(
-                        &format!("Visit {verification_uri} and enter the code"),
+                        &tr!("settings.git.visit", verification_uri = verification_uri),
                         Some(ui::copy::copy_button(
                             match forge {
                                 Forge::Github => "copy-github-uri",
                                 Forge::Gitlab => "copy-gitlab-uri",
                             },
                             verification_uri,
-                            "Copy the verification URL",
+                            tr!("settings.git.copy_url"),
                         )),
                         muted,
                     ))
@@ -1698,19 +1676,19 @@ fn device_auth_group(
                                     Forge::Gitlab => "copy-gitlab-user-code",
                                 },
                                 user_code,
-                                "Copy the code",
+                                tr!("settings.git.copy_code"),
                             )),
                     )
                     .child(
                         div()
                             .text_sm()
                             .text_color(muted)
-                            .child("Waiting for you to authorize…"),
+                            .child(tr!("settings.git.waiting")),
                     ),
                 DeviceAuthView::SignedIn { login } => {
                     let status = login.map_or_else(
-                        || "Signed in".to_owned(),
-                        |login| format!("Signed in as @{login}"),
+                        || tr!("settings.git.signed_in").to_owned(),
+                        |login| tr!("settings.git.signed_in_as", login = login),
                     );
                     v_flex().gap_2().child(status_line(
                         &status,
@@ -1721,16 +1699,12 @@ fn device_auth_group(
             }
         }))
         .footer(move |_window, _cx| {
-            v_flex()
-                .gap_1()
-                .child(div().text_sm().text_color(muted).child(format!(
-                    "The sign-in runs through {}'s OAuth device flow: diffslicer asks \
-                     {} for a code, the browser opens the verification page, and \
-                     the poll lands an access token — kept in its own file under the \
-                     config directory, never in the config file itself.",
-                    forge.name(),
-                    forge.name()
-                )))
+            v_flex().gap_1().child(
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(tr!("settings.git.oauth", forge = forge.name())),
+            )
         })
 }
 
@@ -1758,15 +1732,15 @@ fn gitea_default_group(
                 .and_then(|instance| git_providers::credential_login(&instance));
             let signed_in = login.is_some();
             let status = login.map_or_else(
-                || "Not signed in".to_owned(),
-                |login| format!("Signed in as @{login}"),
+                || tr!("settings.git.signed_out").to_owned(),
+                |login| tr!("settings.git.signed_in_as", login = login),
             );
             let mut view = v_flex().gap_2().child(status_line(
                 status,
                 signed_in.then(|| {
                     let weak = weak.clone();
                     Button::new("sign-out-gitea-default")
-                        .label("Sign out")
+                        .label(tr!("settings.git.sign_out"))
                         .on_click(move |_, _, cx| {
                             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                                 if let Some(instance) =
@@ -1784,14 +1758,14 @@ fn gitea_default_group(
             if !signed_in {
                 let weak = weak.clone();
                 view = view
-                    .child(div().text_sm().child("Token"))
+                    .child(div().text_sm().child(tr!("settings.git.token")))
                     .child(Input::new(&token_input).w(rems(16.)).mask_toggle())
                     .child(
                         Button::new("sign-in-gitea-default")
                             .label(if signing_in {
-                                "Validating…"
+                                tr!("settings.git.validating")
                             } else {
-                                "Sign in with token"
+                                tr!("settings.git.sign_in_token")
                             })
                             .disabled(signing_in)
                             .on_click(move |_, _, cx| {
@@ -1815,7 +1789,7 @@ fn custom_instances_group(
 ) -> SettingGroup {
     let weak = weak_self.cloned();
     SettingGroup::new()
-        .title("Custom instances")
+        .title(tr!("settings.git.instances"))
         .item(SettingItem::render(move |_options, _window, cx| {
             let rows = entity::read_weak(weak.as_ref(), cx, |screen| screen.custom_rows.clone())
                 .unwrap_or_default();
@@ -1825,7 +1799,7 @@ fn custom_instances_group(
                         div()
                             .text_sm()
                             .text_color(muted)
-                            .child("No custom instances yet — add one below."),
+                            .child(tr!("settings.git.empty")),
                     )
                     .into_any_element();
             }
@@ -1834,7 +1808,7 @@ fn custom_instances_group(
                 .children(rows.into_iter().map(|row| {
                     let instance = row.instance.clone();
                     let status = row.login.map_or_else(
-                        || format!("{} — not signed in", instance.web_url()),
+                        || tr!("settings.git.instance_signed_out", url = instance.web_url()),
                         |login| format!("{} — @{login}", instance.web_url()),
                     );
                     v_flex()
@@ -1867,12 +1841,12 @@ fn custom_instances_group(
 fn add_instance_group(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingGroup {
     let weak = weak_self.cloned();
     SettingGroup::new()
-        .title("Add an instance")
+        .title(tr!("settings.git.add_title"))
         .item(SettingItem::render(move |_options, _window, _cx| {
             let weak = weak.clone();
             h_flex().justify_end().child(
                 Button::new("add-instance")
-                    .label("Add instance")
+                    .label(tr!("settings.git.add"))
                     .on_click(move |_, window, cx| {
                         open_add_instance_dialog(weak.as_ref(), window, cx, None);
                     }),
@@ -1904,7 +1878,7 @@ fn new_add_instance_form(
             .as_ref()
             .map_or(ProviderKind::Github, |old| old.kind),
         name: cx.new(|cx| {
-            let mut input = InputState::new(window, cx).placeholder("e.g. GitHub Enterprise");
+            let mut input = InputState::new(window, cx).placeholder(tr!("settings.git.example"));
             if let Some(old) = &editing {
                 input.set_value(old.name.clone(), window, cx);
             }
@@ -1920,9 +1894,9 @@ fn new_add_instance_form(
         token: cx.new(|cx| {
             InputState::new(window, cx)
                 .placeholder(if editing.is_some() {
-                    "Leave blank to keep the current token"
+                    tr!("settings.git.keep_token")
                 } else {
-                    "Paste a personal access token"
+                    tr!("settings.git.paste_token")
                 })
                 .masked(true)
         }),
@@ -1967,22 +1941,23 @@ fn open_add_instance_dialog(
         let cancel = Button::new("add-instance-cancel")
             .ghost()
             .small()
-            .label("Cancel")
+            .label(tr!("common.cancel"))
             .on_click(move |_, window, cx| {
                 if let Some(id) = id_cancel.get() {
                     window.close_dialog_by_id(id, cx);
                 }
             });
-        let editing = form.read(cx).editing.is_some();
+        let draft = form.read(cx);
+        let editing = draft.editing.is_some();
         let weak_submit = weak_self.clone();
         let form_submit = form.clone();
         let id_submit = id_ref.clone();
         let submit = Button::new("add-instance-submit")
             .small()
             .label(if editing {
-                "Save changes"
+                tr!("settings.git.save_changes")
             } else {
-                "Add & sign in"
+                tr!("settings.git.add_sign_in")
             })
             .on_click(move |_, window, cx| {
                 if submit_add_instance(weak_submit.as_ref(), &form_submit, cx)
@@ -1995,20 +1970,18 @@ fn open_add_instance_dialog(
         let form_ok = form.clone();
         dialog
             .title(if editing {
-                "Update instance"
+                tr!("settings.git.edit_title")
             } else {
-                "Add an instance"
+                tr!("settings.git.add_title")
             })
             .child(
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
                     .child(if editing {
-                        "Leave the token blank to keep the current sign-in; a new \
-                         token is validated against the instance before it stands."
+                        tr!("settings.git.edit_hint")
                     } else {
-                        "The token is validated against the instance before it \
-                         stands — a failed validation adds nothing."
+                        tr!("settings.git.add_hint")
                     }),
             )
             .child(
@@ -2017,25 +1990,23 @@ fn open_add_instance_dialog(
                     .child(
                         v_flex()
                             .gap_1()
-                            .child(div().text_sm().child("Type"))
+                            .child(div().text_sm().child(tr!("settings.git.type")))
                             .child(add_instance_type_dropdown(form.clone(), cx))
-                            .child(provider_doc(
-                                form.read(cx).kind,
-                                cx.theme().muted_foreground,
-                            )),
+                            .child(provider_doc(draft.kind, cx.theme().muted_foreground)),
                     )
-                    .child(dialog_field("Display name", &form.read(cx).name, false))
-                    .child(dialog_field("Instance URL", &form.read(cx).url, false))
+                    .child(dialog_field(
+                        tr!("settings.git.display_name"),
+                        &draft.name,
+                        false,
+                    ))
+                    .child(dialog_field(tr!("settings.git.url"), &draft.url, false))
                     .when_some(
-                        token_create_link(
-                            form.read(cx).kind,
-                            form.read(cx).url.read(cx).value().as_ref(),
-                        ),
+                        token_create_link(draft.kind, draft.url.read(cx).value().as_ref()),
                         gpui_kit::ParentElement::child,
                     )
                     .child(dialog_field(
-                        "Personal access token",
-                        &form.read(cx).token,
+                        tr!("settings.git.personal_token"),
+                        &draft.token,
                         true,
                     )),
             )
@@ -2089,7 +2060,7 @@ fn add_instance_type_dropdown(
         .ghost()
         .small()
         .w_full()
-        .accessibility_label("Type")
+        .accessibility_label(tr!("settings.git.type"))
         .child(
             h_flex()
                 .w_full()
@@ -2142,8 +2113,8 @@ fn token_create_link(kind: ProviderKind, url: &str) -> Option<Button> {
             .ghost()
             .small()
             .icon(IconName::ExternalLink)
-            .label("Create a token")
-            .tooltip(format!("Open {url} in your browser"))
+            .label(tr!("settings.git.create_token"))
+            .tooltip(tr!("settings.git.open_url", url = url))
             .on_click(move |_, _, _| {
                 github_auth::open_browser(&url);
             }),
@@ -2157,19 +2128,19 @@ fn token_create_link(kind: ProviderKind, url: &str) -> Option<Button> {
 fn provider_doc(kind: ProviderKind, muted: gpui_kit::Hsla) -> impl IntoElement {
     let (api, scopes) = match kind {
         ProviderKind::Github => (
-            "API base: https://{host}/api/v3 (github.com uses https://api.github.com)",
-            "A classic token with the `repo` scope.",
+            tr!("settings.git.github_api"),
+            tr!("settings.git.github_scopes"),
         ),
         ProviderKind::Gitlab => (
-            "API base: https://{host}/api/v4",
-            "A token with the `api` scope.",
+            tr!("settings.git.gitlab_api"),
+            tr!("settings.git.gitlab_scopes"),
         ),
         ProviderKind::Gitea => (
-            "API base: https://{host}/api/v1",
-            "A token with the `write:repository`, `read:issue`, `write:issue`, and `read:user` scopes.",
+            tr!("settings.git.gitea_api"),
+            tr!("settings.git.gitea_scopes"),
         ),
     };
-    let token_page = format!("Create a token at {}", token_url(kind, "{host}"));
+    let token_page = tr!("settings.git.token_page", url = token_url(kind, "{host}"));
     v_flex()
         .gap_1()
         .child(div().text_sm().text_color(muted).child(api))
@@ -2198,7 +2169,7 @@ fn custom_update_button(
 ) -> Button {
     let instance = instance.clone();
     Button::new(format!("update-custom-{}", instance.id))
-        .label("Update")
+        .label(tr!("common.update"))
         .on_click(move |_, window, cx| {
             open_add_instance_dialog(weak.as_ref(), window, cx, Some(instance.clone()));
         })
@@ -2212,7 +2183,7 @@ fn custom_remove_button(
 ) -> Button {
     let instance = instance.clone();
     Button::new(format!("remove-custom-{}", instance.id))
-        .label("Remove")
+        .label(tr!("common.remove"))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                 screen.remove_custom_instance(&instance, cx);
@@ -2240,7 +2211,7 @@ fn status_line(
 /// The sign-out button: forgets the stored sign-in.
 fn sign_out_button(forge: Forge, weak: Option<WeakEntity<SettingsScreen>>) -> Button {
     Button::new(format!("sign-out-{}", forge.name().to_ascii_lowercase()))
-        .label("Sign out")
+        .label(tr!("settings.git.sign_out"))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                 screen.sign_out_forge(forge, cx);
@@ -2252,7 +2223,7 @@ fn sign_out_button(forge: Forge, weak: Option<WeakEntity<SettingsScreen>>) -> Bu
 /// handle.
 fn sign_in_button(forge: Forge, weak: Option<WeakEntity<SettingsScreen>>) -> Button {
     Button::new(format!("sign-in-{}", forge.name().to_ascii_lowercase()))
-        .label(format!("Sign in with {}", forge.name()))
+        .label(tr!("settings.git.sign_in", forge = forge.name()))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                 screen.start_forge_sign_in(forge, cx);
@@ -2299,7 +2270,7 @@ fn save_timeouts_item(weak_self: Option<&WeakEntity<SettingsScreen>>) -> Setting
         let weak = weak.clone();
         h_flex().w_full().justify_end().child(
             Button::new("save-lsp-timeouts")
-                .label("Save")
+                .label(tr!("common.save"))
                 .with_size(options.size())
                 .on_click(move |_, _, cx| {
                     entity::with_weak(weak.as_ref(), cx, |screen, cx| {
@@ -2363,7 +2334,7 @@ fn save_warmup_item(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingIt
         let weak = weak.clone();
         h_flex().w_full().justify_end().child(
             Button::new("save-lsp-warmup")
-                .label("Save")
+                .label(tr!("common.save"))
                 .with_size(options.size())
                 .on_click(move |_, _, cx| {
                     entity::with_weak(weak.as_ref(), cx, |screen, cx| {
@@ -2383,7 +2354,7 @@ fn save_servers_item(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingI
         let weak = weak.clone();
         h_flex().w_full().justify_end().child(
             Button::new("save-servers")
-                .label("Save servers")
+                .label(tr!("settings.lsp.save"))
                 .with_size(options.size())
                 .on_click(move |_, _, cx| {
                     entity::with_weak(weak.as_ref(), cx, |screen, cx| {
@@ -2415,7 +2386,7 @@ fn servers_group(
 ) -> SettingGroup {
     let weak = weak_self.cloned();
     SettingGroup::new()
-        .title("Servers")
+        .title(tr!("settings.lsp.servers"))
         .item(SettingItem::render(move |_options, _window, cx| {
             // Snapshot the list once per frame: the rows' click handlers
             // are 'static, so they travel through weak handles and row
@@ -2453,15 +2424,12 @@ fn servers_group(
             list.child(add_server_row(weak.clone()))
         }))
         .footer(move |_window, _cx| {
-            v_flex()
-                .gap_1()
-                .child(div().text_sm().text_color(muted).child(
-                    "The list above is the effective configuration: the built-in \
-                         defaults merged with your config file. Saving writes every \
-                         server shown into the file and marks it managed, so the \
-                         defaults no longer merge into it — a server removed here \
-                         stays removed.",
-                ))
+            v_flex().gap_1().child(
+                div()
+                    .text_sm()
+                    .text_color(muted)
+                    .child(tr!("settings.lsp.servers_hint")),
+            )
         })
 }
 
@@ -2534,7 +2502,7 @@ fn server_row(
 fn remove_server_button(index: usize, weak: Option<WeakEntity<SettingsScreen>>) -> Button {
     let weak_remove = weak;
     Button::new(format!("remove-server-{index}"))
-        .label("Remove")
+        .label(tr!("common.remove"))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak_remove.as_ref(), cx, |screen, cx| {
                 if index < screen.servers.len() {
@@ -2548,28 +2516,26 @@ fn remove_server_button(index: usize, weak: Option<WeakEntity<SettingsScreen>>) 
 /// The Add-server row: pushes a blank, already-open draft with its
 /// widgets materialized.
 fn add_server_row(weak: Option<WeakEntity<SettingsScreen>>) -> impl IntoElement {
-    h_flex()
-        .justify_end()
-        .child(
-            Button::new("add-server")
-                .label("Add server")
-                .on_click(move |_, window, cx| {
-                    entity::with_weak(weak.as_ref(), cx, |screen, cx| {
-                        let mut draft = ServerDraft::blank();
-                        draft.inputs = Some(ServerInputs::materialize(
-                            &draft.name,
-                            &draft.cmd,
-                            &draft.file_extensions,
-                            &draft.root_markers,
-                            &draft.language_ids,
-                            window,
-                            cx,
-                        ));
-                        screen.servers.push(draft);
-                        cx.notify();
-                    });
-                }),
-        )
+    h_flex().justify_end().child(
+        Button::new("add-server")
+            .label(tr!("settings.lsp.add"))
+            .on_click(move |_, window, cx| {
+                entity::with_weak(weak.as_ref(), cx, |screen, cx| {
+                    let mut draft = ServerDraft::blank();
+                    draft.inputs = Some(ServerInputs::materialize(
+                        &draft.name,
+                        &draft.cmd,
+                        &draft.file_extensions,
+                        &draft.root_markers,
+                        &draft.language_ids,
+                        window,
+                        cx,
+                    ));
+                    screen.servers.push(draft);
+                    cx.notify();
+                });
+            }),
+    )
 }
 
 /// The five fields of an open server section, each a labeled input whose
@@ -2578,24 +2544,24 @@ fn server_fields(inputs: &ServerInputs, muted: gpui_kit::Hsla) -> impl IntoEleme
     v_flex()
         .gap_2()
         .pt_1()
-        .child(server_field("Name", &inputs.name, muted))
+        .child(server_field(tr!("settings.lsp.name"), &inputs.name, muted))
         .child(server_field(
-            "Command (space-separated)",
+            tr!("settings.lsp.command"),
             &inputs.cmd,
             muted,
         ))
         .child(server_field(
-            "File extensions (comma-separated)",
+            tr!("settings.lsp.extensions"),
             &inputs.file_extensions,
             muted,
         ))
         .child(server_field(
-            "Root markers (comma-separated)",
+            tr!("settings.lsp.markers"),
             &inputs.root_markers,
             muted,
         ))
         .child(server_field(
-            "Language IDs (`ext=lang`, comma-separated)",
+            tr!("settings.lsp.ids"),
             &inputs.language_ids,
             muted,
         ))
@@ -2624,14 +2590,14 @@ fn server_field(
 fn server_draft(draft: &ServerDraft) -> Result<LspServerDraft, String> {
     let name = draft.name.trim();
     if name.is_empty() {
-        return Err("a server needs a name".to_owned());
+        return Err(tr!("settings.lsp.no_name").to_owned());
     }
     if name.contains(char::is_whitespace) {
-        return Err(format!("the server name `{name}` cannot contain spaces"));
+        return Err(tr!("settings.lsp.space", name = name));
     }
     let cmd = split_cmd(&draft.cmd);
     if cmd.is_empty() {
-        return Err(format!("the server `{name}` needs a command"));
+        return Err(tr!("settings.lsp.no_command", name = name));
     }
     Ok(LspServerDraft {
         name: name.to_owned(),
@@ -2669,12 +2635,12 @@ fn parse_language_ids(text: &str) -> Result<HashMap<String, String>, String> {
         .filter(|item| !item.is_empty())
     {
         let Some((extension, language_id)) = item.split_once('=') else {
-            return Err(format!("the language-id pair `{item}` is missing an `=`"));
+            return Err(tr!("settings.lsp.no_equals", item = item));
         };
         let extension = extension.trim();
         let language_id = language_id.trim();
         if extension.is_empty() || language_id.is_empty() {
-            return Err(format!("the language-id pair `{item}` has an empty half"));
+            return Err(tr!("settings.lsp.empty_pair", item = item));
         }
         pairs.insert(extension.to_owned(), language_id.to_owned());
     }
@@ -2688,23 +2654,32 @@ fn ui_page(
     weak_root: Option<&WeakEntity<DiffslicerApp>>,
     cx: &Context<SettingsScreen>,
 ) -> SettingPage {
-    SettingPage::new("UI settings")
+    SettingPage::new(tr!("settings.ui"))
         .icon(IconName::Palette)
         .groups(vec![
-            SettingGroup::new().title("Appearance").item(
-                SettingItem::new("Theme", theme_field(weak_root, cx))
-                    .description("Follow the system appearance, or pin a theme."),
-            ),
-            SettingGroup::new().title("Diff viewer").items(vec![
-                SettingItem::new("Diff style", diff_mode_field(weak_root))
-                    .description("How the diff viewer lays out a chunk."),
-                SettingItem::new("Wrap lines", wrap_field(weak_root))
-                    .description("Wrap long diff lines at the pane width."),
-                SettingItem::new("Tests in diffs", tests_field(weak_root))
-                    .description("Show every hunk, hide the test hunks, or show only them."),
-                SettingItem::new("Syntax highlighting", syntax_field(weak_root))
-                    .description("Highlight code in the diff viewer."),
-            ]),
+            SettingGroup::new()
+                .title(tr!("settings.appearance.title"))
+                .items(vec![
+                    SettingItem::new(tr!("settings.appearance.theme"), theme_field(weak_root, cx))
+                        .description(tr!("settings.appearance.theme_description")),
+                    SettingItem::new(
+                        tr!("settings.appearance.language"),
+                        language_field(weak_root),
+                    )
+                    .description(tr!("settings.appearance.language_description")),
+                ]),
+            SettingGroup::new()
+                .title(tr!("settings.diff.title"))
+                .items(vec![
+                    SettingItem::new(tr!("settings.diff.style"), diff_mode_field(weak_root))
+                        .description(tr!("settings.diff.style_description")),
+                    SettingItem::new(tr!("diff.wrap"), wrap_field(weak_root))
+                        .description(tr!("settings.diff.wrap_description")),
+                    SettingItem::new(tr!("settings.diff.tests"), tests_field(weak_root))
+                        .description(tr!("settings.diff.tests_description")),
+                    SettingItem::new(tr!("settings.diff.syntax"), syntax_field(weak_root))
+                        .description(tr!("settings.diff.syntax_description")),
+                ]),
         ])
 }
 
@@ -2716,14 +2691,12 @@ fn about_page(
     cx: &Context<SettingsScreen>,
 ) -> SettingPage {
     let muted = cx.theme().muted_foreground;
-    SettingPage::new("About")
+    SettingPage::new(tr!("settings.about.title"))
         .icon(IconName::Info)
-        .description(
-            "Code review, chunk by chunk — diffs split into LLM-grouped, readable reviews.",
-        )
+        .description(tr!("settings.about.description"))
         .groups(vec![
             SettingGroup::new().item(SettingItem::new(
-                "Version",
+                tr!("settings.about.version"),
                 SettingField::render(move |_options, _window, _cx| {
                     div()
                         .text_sm()
@@ -2748,7 +2721,7 @@ fn updates_group(
 ) -> SettingGroup {
     let weak = weak_self.cloned();
     SettingGroup::new()
-        .title("Updates")
+        .title(tr!("updates.title"))
         .item(SettingItem::render(move |_options, _window, cx| {
             // Snapshot the state once per frame — the element builds
             // from owned data, so the handlers can be 'static.
@@ -2756,21 +2729,21 @@ fn updates_group(
                 .unwrap_or(UpdateView::Idle);
             match view {
                 UpdateView::Idle => v_flex().gap_2().child(status_line(
-                    "Updates are checked against GitHub releases at startup, at most once a day.",
-                    Some(check_update_button(weak.clone(), "Check for updates")),
+                    tr!("updates.description"),
+                    Some(check_update_button(weak.clone(), tr!("updates.check"))),
                     muted,
                 )),
                 UpdateView::Checking => v_flex().gap_2().child(status_line(
-                    "Checking for updates…",
+                    tr!("updates.checking"),
                     None::<Button>,
                     muted,
                 )),
                 UpdateView::UpToDate => v_flex().gap_2().child(status_line(
-                    &format!(
-                        "Up to date — diffslicer {} is the latest.",
-                        update::current_version()
-                    ),
-                    Some(check_update_button(weak.clone(), "Check again")),
+                    &tr!("updates.latest", version = update::current_version()),
+                    Some(check_update_button(
+                        weak.clone(),
+                        tr!("updates.check_again"),
+                    )),
                     muted,
                 )),
                 UpdateView::Available {
@@ -2781,19 +2754,17 @@ fn updates_group(
                     // A managed install never self-modifies: the row
                     // names the situation and points at the release.
                     InstallTarget::Managed => v_flex().gap_2().child(status_line(
-                        &format!(
-                            "{latest} is available — this install is managed by your \
-                             package manager; update it with your system's tools."
-                        ),
+                        &tr!("updates.managed", latest = latest),
                         Some(view_release_button(release_url)),
                         muted,
                     )),
                     _ => v_flex()
                         .gap_2()
                         .child(status_line(
-                            &format!(
-                                "{latest} is available — you are on {}.",
-                                update::current_version()
+                            &tr!(
+                                "updates.newer",
+                                latest = latest,
+                                current = update::current_version()
                             ),
                             None::<Button>,
                             muted,
@@ -2802,22 +2773,28 @@ fn updates_group(
                             h_flex()
                                 .gap_2()
                                 .child(install_update_button(weak.clone(), &latest))
-                                .child(check_update_button(weak.clone(), "Check again")),
+                                .child(check_update_button(
+                                    weak.clone(),
+                                    tr!("updates.check_again"),
+                                )),
                         ),
                 },
                 UpdateView::Installing { latest } => v_flex().gap_2().child(status_line(
-                    &format!("Installing diffslicer {latest}…"),
+                    &tr!("updates.installing", latest = latest),
                     None::<Button>,
                     muted,
                 )),
                 UpdateView::Installed { version } => v_flex().gap_2().child(status_line(
-                    &format!("diffslicer {version} is installed — restart diffslicer to run it."),
-                    Some(check_update_button(weak.clone(), "Check again")),
+                    &tr!("updates.installed", version = version),
+                    Some(check_update_button(
+                        weak.clone(),
+                        tr!("updates.check_again"),
+                    )),
                     muted,
                 )),
                 UpdateView::Failed(message) => v_flex().gap_2().child(status_line(
                     &message,
-                    Some(check_update_button(weak.clone(), "Try again")),
+                    Some(check_update_button(weak.clone(), tr!("common.try_again"))),
                     muted,
                 )),
             }
@@ -2840,7 +2817,7 @@ fn check_update_button(weak: Option<WeakEntity<SettingsScreen>>, label: &'static
 /// handle, where the install site is the app's own to write.
 fn install_update_button(weak: Option<WeakEntity<SettingsScreen>>, latest: &str) -> Button {
     Button::new("install-update")
-        .label(format!("Install {latest}"))
+        .label(tr!("updates.install", latest = latest))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                 screen.install_update(cx);
@@ -2853,7 +2830,7 @@ fn install_update_button(weak: Option<WeakEntity<SettingsScreen>>, latest: &str)
 fn view_release_button(url: String) -> Button {
     Button::new("view-release-page")
         .ghost()
-        .label("View release")
+        .label(tr!("updates.release"))
         .on_click(move |_, _, _| {
             github_auth::open_browser(&url);
         })
@@ -2980,7 +2957,7 @@ fn save_item(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingItem {
         let weak = weak.clone();
         h_flex().w_full().justify_end().child(
             Button::new("save-llm")
-                .label("Save")
+                .label(tr!("common.save"))
                 .with_size(options.size())
                 .on_click(move |_, _, cx| {
                     entity::with_weak(weak.as_ref(), cx, |screen, cx| {
@@ -3003,6 +2980,27 @@ fn sorted_theme_options<'a>(
     names.into_iter().map(|name| (name.clone(), name)).collect()
 }
 
+fn language_field(weak_root: Option<&WeakEntity<DiffslicerApp>>) -> SettingField<SharedString> {
+    let options = crate::i18n::LANGUAGES
+        .iter()
+        .map(|language| (language.id.clone().into(), language.name.clone().into()))
+        .collect();
+    let weak_read = weak_root.cloned();
+    let weak_write = weak_root.cloned();
+    SettingField::dropdown(
+        options,
+        move |cx: &gpui_kit::App| {
+            entity::read_weak(weak_read.as_ref(), cx, |root| root.ui.lang.clone().into())
+                .unwrap_or_else(|| crate::i18n::DEFAULT.into())
+        },
+        move |val: SharedString, cx: &mut gpui_kit::App| {
+            entity::with_weak(weak_write.as_ref(), cx, |root, cx| {
+                root.set_language(&val, cx);
+            });
+        },
+    )
+}
+
 /// The theme dropdown: the registry's themes headed by "System" — follow
 /// the OS appearance (the default); a named theme pins it explicitly.
 /// Applied and persisted as it changes. The list is long, so the menu
@@ -3011,7 +3009,8 @@ fn theme_field(
     weak_root: Option<&WeakEntity<DiffslicerApp>>,
     cx: &Context<SettingsScreen>,
 ) -> SettingField<SharedString> {
-    let mut options: Vec<(SharedString, SharedString)> = vec![("".into(), "System".into())];
+    let mut options: Vec<(SharedString, SharedString)> =
+        vec![("".into(), tr!("settings.appearance.system").into())];
     options.extend(sorted_theme_options(
         ThemeRegistry::global(cx).themes().values(),
     ));
@@ -3040,9 +3039,9 @@ fn theme_field(
 /// when the chunk's files carry only additions or only deletions.
 fn diff_mode_field(weak_root: Option<&WeakEntity<DiffslicerApp>>) -> SettingField<SharedString> {
     let options = [
-        (DiffModePref::Unified, "Unified"),
-        (DiffModePref::Split, "Split"),
-        (DiffModePref::Dynamic, "Dynamic"),
+        (DiffModePref::Unified, tr!("diff.unified")),
+        (DiffModePref::Split, tr!("diff.split")),
+        (DiffModePref::Dynamic, tr!("diff.dynamic")),
     ];
     let weak_read = weak_root.cloned();
     let weak_write = weak_root.cloned();
@@ -3089,9 +3088,9 @@ fn tests_field(weak_root: Option<&WeakEntity<DiffslicerApp>>) -> SettingField<Sh
     // The labels here are the settings page's own; the review sidebar's
     // dropdown spells the same values With / Without / Only.
     let options = [
-        (TestsFilter::With, "Show"),
-        (TestsFilter::Without, "Hide"),
-        (TestsFilter::Only, "Only tests"),
+        (TestsFilter::With, tr!("settings.diff.show")),
+        (TestsFilter::Without, tr!("settings.diff.hide")),
+        (TestsFilter::Only, tr!("settings.diff.only")),
     ];
     let weak_read = weak_root.cloned();
     let weak_write = weak_root.cloned();
@@ -3168,7 +3167,7 @@ mod tests {
 
     #[test]
     fn api_type_spelling_matches_serde() {
-        for (api_type, _) in API_TYPE_OPTIONS {
+        for (api_type, _) in api_type_options() {
             let spelled = api_type_str(api_type);
             assert_eq!(
                 serde_json::to_string(&api_type).expect("serializes"),
@@ -3180,7 +3179,7 @@ mod tests {
 
     #[test]
     fn reasoning_spelling_matches_serde() {
-        for (reasoning, _) in REASONING_OPTIONS {
+        for (reasoning, _) in reasoning_options() {
             let spelled = reasoning_str(reasoning);
             assert_eq!(
                 serde_json::to_string(&reasoning).expect("serializes"),
@@ -3192,7 +3191,7 @@ mod tests {
 
     #[test]
     fn context_mode_spelling_matches_serde() {
-        for (context_mode, _) in CONTEXT_MODE_OPTIONS {
+        for (context_mode, _) in context_mode_options() {
             let spelled = context_mode_str(context_mode);
             assert_eq!(
                 serde_json::to_string(&context_mode).expect("serializes"),

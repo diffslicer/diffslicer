@@ -7,6 +7,10 @@
 //! config is incomplete, in which case the startup gate holds it in
 //! Settings until it validates.
 
+rust_i18n::i18n!("locales", fallback = "en");
+
+#[macro_use]
+mod i18n;
 mod activity;
 mod app;
 mod autodownload;

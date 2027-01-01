@@ -53,6 +53,38 @@ pub struct SplitChunk {
     pub test_hunks: Vec<u32>,
 }
 
+/// Title preferences for new splits. Callers without a language preference
+/// keep the original prompt and English labels for non-model patches.
+#[derive(Debug, Clone)]
+pub struct PatchTitles {
+    pub language: Option<String>,
+    pub non_code: String,
+    pub unassigned: String,
+}
+
+impl Default for PatchTitles {
+    fn default() -> Self {
+        Self {
+            language: None,
+            non_code: "Non-code changes".into(),
+            unassigned: "Unassigned changes".into(),
+        }
+    }
+}
+
+impl PatchTitles {
+    fn apply_to(&self, prompt: &mut String) {
+        use std::fmt::Write as _;
+
+        if let Some(language) = &self.language {
+            let _ = write!(
+                prompt,
+                "\n\nFor patches titles use the following language: {language}."
+            );
+        }
+    }
+}
+
 /// One splitting session over a repo: owns the LLM and LSP clients.
 ///
 /// The diff itself is parsed per [`split`](Splitter::split) call —
@@ -61,6 +93,7 @@ pub struct SplitChunk {
 /// history does not: it is a fresh array per split, so one split's
 /// diff never reaches the next split's prompt.
 pub struct Splitter {
+    pub patch_titles: PatchTitles,
     repo: PathBuf,
     context_mode: ContextMode,
     llm: crate::llm::LLMClient,
@@ -73,6 +106,7 @@ impl Splitter {
         let mut lsp = LSPClient::new(config.lsp, config.lsp_timeouts, repo);
         lsp.set_warmup(config.lsp_warmup);
         Self {
+            patch_titles: PatchTitles::default(),
             repo: repo.to_path_buf(),
             context_mode: config.llm.context_mode,
             llm: LLMClient::new(&config.llm),
@@ -188,7 +222,7 @@ impl Splitter {
         // No hunks at all means only mechanical files: never reach the model.
         if arranger.hunks.is_empty() {
             observer::report(observer, &SplitEvent::Completed);
-            return Ok(arranger.structured(&arranger.mechanical_stack()));
+            return Ok(arranger.structured(&arranger.mechanical_stack(), &self.patch_titles));
         }
         let mut prompt = arranger.summary(context_mode.unwrap_or(self.context_mode));
         if let Some(comment) = comment {
@@ -205,6 +239,7 @@ impl Splitter {
         let mut messages: Vec<rig::message::Message> = Vec::new();
         for attempt in 1..=max_attempts {
             observer::report(observer, &SplitEvent::PromptingModel);
+            self.patch_titles.apply_to(&mut prompt);
             let response = self
                 .llm
                 .group_hunks(rig::message::Message::user(prompt), &mut messages)
@@ -212,7 +247,7 @@ impl Splitter {
             match arranger.validate(&response) {
                 Ok(stack) => {
                     observer::report(observer, &SplitEvent::Completed);
-                    return Ok(arranger.structured(&stack));
+                    return Ok(arranger.structured(&stack, &self.patch_titles));
                 }
                 Err(issues) => {
                     let all_issues = issues
@@ -238,7 +273,9 @@ impl Splitter {
                              {all_issues}; repairing mechanically"
                         );
                         observer::report(observer, &SplitEvent::Completed);
-                        return Ok(arranger.structured(&arranger.repair(response)));
+                        return Ok(
+                            arranger.structured(&arranger.repair(response), &self.patch_titles)
+                        );
                     }
                     tracing::warn!(
                         "grouping attempt {attempt}/{max_attempts} invalid: {all_issues}"
@@ -310,6 +347,24 @@ mod tests {
         },
         observer::{SplitEvent, SplitObserver},
     };
+
+    #[test]
+    fn title_language_applies_to_initial_and_revision_prompts_only_when_requested() {
+        let titles = PatchTitles {
+            language: Some("en".into()),
+            ..PatchTitles::default()
+        };
+        for mut prompt in ["summary".to_owned(), revision_prompt(&[], 3)] {
+            let original = prompt.clone();
+            PatchTitles::default().apply_to(&mut prompt);
+            assert_eq!(prompt, original);
+            titles.apply_to(&mut prompt);
+            assert_eq!(
+                prompt,
+                format!("{original}\n\nFor patches titles use the following language: en.")
+            );
+        }
+    }
 
     fn dummy_config() -> DiffslicerConfig {
         DiffslicerConfig {
@@ -392,6 +447,52 @@ mod tests {
         .unwrap()
         .trim()
         .to_string()
+    }
+
+    /// Exercise the actual transport, including feedback, a rejected
+    /// grouping and a repaired unassigned hunk. No network or model.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn title_preferences_reach_the_provider_and_mechanical_repair() {
+        let dir = init_repo();
+        git(dir.path(), &["commit", "--allow-empty", "-qm", "base"]);
+        std::fs::write(dir.path().join("f.txt"), "hello\n").unwrap();
+        std::fs::write(dir.path().join("blob.bin"), [0u8, 1, 2, 3]).unwrap();
+        git(dir.path(), &["add", "-A"]);
+
+        let capture = dir.path().join("prompt");
+        let script = r#"cat > "$0"
+while [ "$1" != "-o" ]; do shift; done
+printf '%s' '{"patches":[]}' > "$2""#;
+        let mut config = dummy_config();
+        config.llm.backend = BackendConfig::Codex(crate::config::CodexConfig {
+            cmd: vec![
+                "sh".into(),
+                "-c".into(),
+                script.into(),
+                capture.display().to_string(),
+            ],
+            model: String::new(),
+            profile: None,
+            reasoning: rig::completion::Effort::Low,
+        });
+        let mut splitter = Splitter::new(dir.path(), config);
+        splitter.patch_titles = PatchTitles {
+            language: Some("fr".into()),
+            non_code: "Hors code".into(),
+            unassigned: "Sans groupe".into(),
+        };
+        let chunks = splitter
+            .split(None, "HEAD", 2, Some("Keep tests together"), None, None)
+            .await
+            .unwrap();
+        let transcript = std::fs::read_to_string(capture).unwrap();
+        assert!(transcript.contains("Keep tests together"));
+        let instruction = "For patches titles use the following language: fr.";
+        assert_eq!(transcript.matches(instruction).count(), 2);
+        assert!(transcript.ends_with(instruction));
+        assert_eq!(chunks[0].title, "Sans groupe");
+        assert_eq!(chunks[1].title, "Hors code");
     }
 
     #[tokio::test]

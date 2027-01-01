@@ -56,18 +56,10 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((
-                    Activity::Discussion,
-                    "Fetching the pull request…".to_owned(),
-                )),
+                bar: Some((Activity::Discussion, tr!("overview.fetching").to_owned())),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.feedback.end_discussion_fetch();
-                    crate::app::toast(
-                        screen.weak.as_ref(),
-                        Toast::Error,
-                        "the review worker is gone — restart the app",
-                        cx,
-                    );
+                    crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
                 })),
                 on_outcome: Rc::new(move |screen: &mut Self, outcome, cx| {
                     screen.feedback.end_discussion_fetch();
@@ -81,7 +73,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not load the pull request's overview: {err}"),
+                                tr!("overview.load_failed", err = err),
                                 cx,
                             );
                         }
@@ -167,15 +159,10 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::PostComment, "Posting comment…".to_owned())),
+                bar: Some((Activity::PostComment, tr!("comments.posting").to_owned())),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.posting_comment = false;
-                    crate::app::toast(
-                        screen.weak.as_ref(),
-                        Toast::Error,
-                        "the review worker is gone — restart the app",
-                        cx,
-                    );
+                    crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
                 })),
                 on_outcome: Rc::new(move |screen: &mut Self, outcome, cx| {
                     // The post's business ends with the answer, whatever
@@ -200,7 +187,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not post the comment: {err}"),
+                                tr!("comments.post_failed", err = err),
                                 cx,
                             );
                         }
@@ -241,7 +228,7 @@ impl ReviewScreen {
         cx: &mut Context<Self>,
     ) {
         let weak = self.weak_self.clone();
-        let input = cx.new(|cx| CommentInput::new(window, cx, "Write a comment…", weak));
+        let input = cx.new(|cx| CommentInput::new(window, cx, "comments.write_comment", weak));
         input.update(cx, |input, cx| {
             input.set_value(body, window, cx);
         });
@@ -313,12 +300,7 @@ impl ReviewScreen {
             // The worker is gone: the edit reverts with the toast.
             self.feedback
                 .set_conversation_comment_body(comment_id, &old_body);
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
             return;
         }
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
@@ -339,7 +321,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not edit the comment: {err}"),
+                                tr!("comments.edit_failed", err = err),
                                 cx,
                             );
                         }
@@ -353,7 +335,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the edit was lost — try again",
+                                tr!("comments.edit_lost"),
                                 cx,
                             );
                         }
@@ -391,12 +373,7 @@ impl ReviewScreen {
         }) {
             // The worker is gone: the removal reverts with the toast —
             // the refetch stands the comment back up.
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
             self.fetch_discussion(cx);
             return;
         }
@@ -417,7 +394,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not delete the comment: {err}"),
+                                tr!("comments.delete_failed", err = err),
                                 cx,
                             );
                             screen.fetch_discussion(cx);
@@ -429,7 +406,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the deletion was lost — try again",
+                                tr!("comments.delete_lost"),
                                 cx,
                             );
                             screen.fetch_discussion(cx);
@@ -491,7 +468,7 @@ pub(super) fn format_timestamp(stamp: &str) -> String {
     // The shape the API carries: `YYYY-MM-DDTHH:MM:SSZ` — the first
     // sixteen characters are the date and the hour with the minute.
     if stamp.len() >= 16 && stamp.as_bytes()[4] == b'-' && stamp.as_bytes()[10] == b'T' {
-        format!("{} UTC", stamp[..16].replace('T', " "))
+        tr!("time.utc", stamp = stamp[..16].replace('T', " "))
     } else {
         stamp.to_owned()
     }
@@ -525,30 +502,21 @@ pub(super) fn relative_time(stamp: &str) -> String {
 fn relative_age(epoch: i64, now: i64) -> String {
     let age = (now - epoch).max(0);
     if age < MINUTE {
-        "just now".to_owned()
+        tr!("time.now").to_owned()
     } else if age < HOUR {
-        plural(age / MINUTE, "minute")
+        tr_count!("time.minute", age / MINUTE)
     } else if age < DAY {
-        plural(age / HOUR, "hour")
+        tr_count!("time.hour", age / HOUR)
     } else if age < 7 * DAY {
-        plural(age / DAY, "day")
+        tr_count!("time.day", age / DAY)
     } else if age < 28 * DAY {
-        plural(age / (7 * DAY), "week")
+        tr_count!("time.week", age / (7 * DAY))
     } else if age < 365 * DAY {
         // The month count never stands at none: the twenty-eight-day
         // mark reads as one month old, not zero.
-        plural((age / (30 * DAY)).max(1), "month")
+        tr_count!("time.month", (age / (30 * DAY)).max(1))
     } else {
-        plural(age / (365 * DAY), "year")
-    }
-}
-
-/// The count's word for its unit: `1 day ago`, `2 days ago`.
-fn plural(count: i64, unit: &str) -> String {
-    if count == 1 {
-        format!("1 {unit} ago")
-    } else {
-        format!("{count} {unit}s ago")
+        tr_count!("time.year", age / (365 * DAY))
     }
 }
 

@@ -1098,7 +1098,7 @@ fn review_job(
     let outcome = session.as_mut().map_or_else(
         || {
             tracing::error!("review for {target:?} failed: no project is open");
-            Outcome::Review(Err("no project is open".to_owned()))
+            Outcome::Review(Err(tr!("errors.no_project").to_owned()))
         },
         |session| {
             review_outcome(runtime.block_on(review_cancellable(
@@ -1270,7 +1270,7 @@ fn dispatch_repo_job(job: Job) {
         Job::StageAll { repo, reply } => {
             // Staging is the repository's own business: `git add -A`
             // runs on the repo path alone.
-            let outcome = git::stage_all(&repo).map_err(|err| err.to_string());
+            let outcome = git::stage_all(&repo).map_err(crate::i18n::core_error);
             if let Err(err) = &outcome {
                 tracing::error!("staging `{}` failed: {err}", repo.display());
             }
@@ -1293,8 +1293,8 @@ fn dispatch_repo_job(job: Job) {
         Job::FetchPrBase { repo, base, reply } => {
             // The fetch is the repository's own business: `git fetch
             // origin <base>` runs on the repo path alone.
-            let outcome =
-                git::fetch_branch(&repo, git::GITHUB_REMOTE, &base).map_err(|err| err.to_string());
+            let outcome = git::fetch_branch(&repo, git::GITHUB_REMOTE, &base)
+                .map_err(crate::i18n::core_error);
             if let Err(err) = &outcome {
                 tracing::error!("fetching `{base}` into `{}` failed: {err}", repo.display());
             }
@@ -1328,9 +1328,10 @@ fn open_project(
                 "cannot open `{}`: not a git repository ({err})",
                 folder.display()
             );
-            return Outcome::Project(Err(format!(
-                "`{}` is not a git repository ({err})",
-                folder.display()
+            return Outcome::Project(Err(tr!(
+                "errors.not_repository",
+                folder = folder.display(),
+                err = crate::i18n::core_error(err)
             )));
         }
     };
@@ -1360,7 +1361,7 @@ fn open_project(
                 "cannot open `{}`: cannot create the worktree: {err}",
                 repo.display()
             );
-            return Outcome::Project(Err(err.to_string()));
+            return Outcome::Project(Err(crate::i18n::core_error(err)));
         }
     };
     let built = ProjectSession {
@@ -1433,12 +1434,9 @@ fn teardown_session(runtime: &tokio::runtime::Runtime, mut session: ProjectSessi
 /// repo root. An empty branch list is a failure: the app stays put and
 /// notifies rather than rendering an empty Project view.
 fn project_info(repo: &std::path::Path) -> Result<ProjectInfo, String> {
-    let branches = git::list_branches(repo, false).map_err(|err| err.to_string())?;
+    let branches = git::list_branches(repo, false).map_err(crate::i18n::core_error)?;
     if branches.is_empty() {
-        return Err(format!(
-            "`{}` has no local branches — commit something first",
-            repo.display()
-        ));
+        return Err(tr!("errors.no_branches", repo = repo.display()));
     }
     // The default branch and the staged state are labels and badges:
     // when either read fails, the picker degrades (no `→ base`
@@ -1507,14 +1505,16 @@ fn project_info(repo: &std::path::Path) -> Result<ProjectInfo, String> {
 fn repo_state(repo: &std::path::Path, target: &ReviewTarget) -> Result<RepoState, String> {
     match target {
         ReviewTarget::Branch { branch } => {
-            let fingerprint = git::rev_parse_commit(repo, branch).map_err(|err| err.to_string())?;
+            let fingerprint =
+                git::rev_parse_commit(repo, branch).map_err(crate::i18n::core_error)?;
             Ok(RepoState {
                 fingerprint,
                 leftovers: None,
             })
         }
         ReviewTarget::WorkingTree => {
-            let fingerprint = git::working_tree_fingerprint(repo).map_err(|err| err.to_string())?;
+            let fingerprint =
+                git::working_tree_fingerprint(repo).map_err(crate::i18n::core_error)?;
             let leftovers = git::unstaged_file_count(repo).ok();
             Ok(RepoState {
                 fingerprint: Some(fingerprint),
@@ -1527,7 +1527,7 @@ fn repo_state(repo: &std::path::Path, target: &ReviewTarget) -> Result<RepoState
             // moves it. `None` before the first fetch: there is
             // nothing to compare against yet.
             let fingerprint = git::rev_parse_commit(repo, &git::pull_ref(*number))
-                .map_err(|err| err.to_string())?;
+                .map_err(crate::i18n::core_error)?;
             Ok(RepoState {
                 fingerprint,
                 leftovers: None,
@@ -1651,10 +1651,13 @@ async fn review_refs(
     match target {
         ReviewTarget::Branch { branch } => {
             let default_ref = git::default_branch_ref(repo)
-                .map_err(|err| format!("cannot resolve the default branch: {err}"))?;
+                .map_err(|err| tr!("errors.default_branch", err = crate::i18n::core_error(err)))?;
             let merge_base = git::merge_base(repo, branch, &default_ref).map_err(|err| {
-                format!(
-                    "cannot find the branching point between `{branch}` and `{default_ref}`: {err}"
+                tr!(
+                    "errors.branching_point",
+                    branch = branch,
+                    default_ref = default_ref,
+                    err = crate::i18n::core_error(err)
                 )
             })?;
             let fingerprint = match git::rev_parse_commit(repo, branch) {
@@ -1720,20 +1723,23 @@ async fn review_refs(
             // The base check's verdict answers first: a base the
             // checkout has not fetched refuses the review before the
             // head matters — the block pane's standing, as it ever was.
-            base_check.map_err(|err| {
-                ReviewFailure::Other(format!("the base-branch check was lost: {err}"))
-            })??;
+            base_check
+                .map_err(|err| ReviewFailure::Other(tr!("errors.base_lost", err = err)))??;
             let head = head
-                .map_err(|err| ReviewFailure::Other(format!("the head fetch was lost: {err}")))?
+                .map_err(|err| ReviewFailure::Other(tr!("errors.head_lost", err = err)))?
                 .map_err(|err| {
-                    ReviewFailure::Other(format!(
-                        "cannot fetch the head of pull request #{number}: {err}"
+                    ReviewFailure::Other(tr!(
+                        "errors.fetch_head",
+                        number = number,
+                        err = crate::i18n::core_error(err)
                     ))
                 })?;
             let merge_base = git::merge_base(repo, &head, &base_ref).map_err(|err| {
-                format!(
-                    "cannot find the branching point between pull request #{number} and \
-                     `{base}`: {err}"
+                tr!(
+                    "errors.pr_branching_point",
+                    number = number,
+                    base = base,
+                    err = crate::i18n::core_error(err)
                 )
             })?;
             // The trial merge: the diff above never names a conflict,
@@ -1762,13 +1768,14 @@ fn pr_base_ref(repo: &std::path::Path, base: &str) -> Result<String, String> {
     if !base.is_empty() {
         let candidate = format!("refs/remotes/{}/{base}", git::GITHUB_REMOTE);
         if git::rev_parse_commit(repo, &candidate)
-            .map_err(|err| err.to_string())?
+            .map_err(crate::i18n::core_error)?
             .is_some()
         {
             return Ok(candidate);
         }
     }
-    git::default_branch_ref(repo).map_err(|err| format!("cannot resolve the default branch: {err}"))
+    git::default_branch_ref(repo)
+        .map_err(|err| tr!("errors.default_branch", err = crate::i18n::core_error(err)))
 }
 
 /// The head commit of pull request `number`, fetched into
@@ -1788,7 +1795,7 @@ fn fetch_pull_head(
             git::fetch_pull_ref(repo, git::GITHUB_REMOTE, number)
         }
         Some(_) if head_branch.trim().is_empty() => Err(diffslicer_core::DiffslicerError::Git(
-            format!("pull request #{number} reports no head branch to fetch"),
+            tr!("errors.no_head", number = number),
         )),
         Some(_) => git::fetch_head_branch(repo, git::GITHUB_REMOTE, head_branch, number),
     }
@@ -1814,7 +1821,12 @@ fn ensure_base_fetched(
     }
     let remote = git::GITHUB_REMOTE;
     let remote_tip = git::remote_branch_tip(repo, remote, base).map_err(|err| {
-        format!("cannot check the base branch `{base}` against `{remote}`: {err}")
+        tr!(
+            "errors.base_check",
+            base = base,
+            remote = remote,
+            err = crate::i18n::core_error(err)
+        )
     })?;
     // The remote carries no such branch — deleted after the PR
     // opened, say: nothing to weigh the local base against, and the
@@ -1823,15 +1835,16 @@ fn ensure_base_fetched(
         return Ok(());
     };
     let local_tip = git::rev_parse_commit(repo, base_ref)
-        .map_err(|err| err.to_string())?
-        .ok_or_else(|| format!("the base ref `{base_ref}` does not exist in the checkout"))?;
+        .map_err(crate::i18n::core_error)?
+        .ok_or_else(|| tr!("errors.base_missing", base_ref = base_ref))?;
     if local_tip != remote_tip {
         return Err(ReviewFailure::BaseNotFetched {
             base: base.to_owned(),
-            message: format!(
-                "pull request #{number} cannot be reviewed yet — the base branch \
-                 `{base}` has changes that have not been fetched from `{remote}`; \
-                 `git fetch {remote} {base}` lands them"
+            message: tr!(
+                "errors.base_outdated",
+                number = number,
+                base = base,
+                remote = remote
             ),
         });
     }
@@ -1866,7 +1879,7 @@ async fn review_cancellable(
     // anyway.
     tokio::select! {
         biased;
-        () = cancel.wait_cancelled() => Err("the split was cancelled".to_owned().into()),
+        () = cancel.wait_cancelled() => Err(tr!("errors.cancelled").to_owned().into()),
         result = flow => result,
     }
 }
@@ -1938,7 +1951,7 @@ async fn review(
     };
     observer.emit(ReviewProgress::ComputingDiff);
     let diff =
-        git::get_diff(diff_root, from_ref.as_deref(), &to_ref).map_err(|err| err.to_string())?;
+        git::get_diff(diff_root, from_ref.as_deref(), &to_ref).map_err(crate::i18n::core_error)?;
     let diff_hash = cache::splits::diff_hash(&diff);
 
     // The fast path: this exact diff was split before and its chunks
@@ -1957,7 +1970,7 @@ async fn review(
         observer.emit(ReviewProgress::CacheHit);
         if from_ref.is_some() {
             observer.emit(ReviewProgress::UpdatingWorktree);
-            git::detached_checkout(diff_root, &to_ref).map_err(|err| err.to_string())?;
+            git::detached_checkout(diff_root, &to_ref).map_err(crate::i18n::core_error)?;
         }
         let files: Vec<&std::path::Path> = file_names.iter().map(std::path::Path::new).collect();
         let client = if target.uses_worktree() {
@@ -1984,6 +1997,7 @@ async fn review(
     } else {
         &mut session.main
     };
+    splitter.patch_titles = crate::i18n::patch_titles();
     let chunks = splitter
         .split(
             from_ref.as_deref(),
@@ -1994,7 +2008,7 @@ async fn review(
             Some(&observer),
         )
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(crate::i18n::core_error)?;
     // The fresh split stands in the cache: the next review of this
     // same diff is served it whole.
     cache::splits::store(

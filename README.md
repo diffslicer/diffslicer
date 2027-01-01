@@ -25,6 +25,19 @@ Here's the core loop for using it:
 * GitHub, GitLab, and Gitea integration for forks, pull requests, and merge requests
 * Small token usage upon split
 
+### Desktop language
+
+Choose **Settings → UI settings → Appearance → Language** to change the
+interface and the language requested for new patch titles. English is the
+first available language. Cached reviews keep their original titles.
+Use **Regenerate split** to ask the model for a new grouping and titles.
+
+To add a language, copy [en.yml](./crates/diffslicer-desktop/locales/en.yml)
+to `<id>.yml` in the same directory. Set `id` to the lowercase ISO 639-1 code
+used in the filename and `name` to the language's display name. Translate
+the values, preserving the keys and `%{placeholders}`. The desktop discovers
+language files at build time and uses English for missing translations.
+
 
 ### Verification pass
 

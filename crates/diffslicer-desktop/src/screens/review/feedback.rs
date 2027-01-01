@@ -107,11 +107,11 @@ pub(super) enum ThreadPinReason {
 
 impl ThreadPinReason {
     /// The tag's word.
-    pub(super) const fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
-            Self::Gap => "gap",
-            Self::Outdated => "outdated",
-            Self::FileLevel => "file-level",
+            Self::Gap => tr!("threads.gap"),
+            Self::Outdated => tr!("threads.outdated"),
+            Self::FileLevel => tr!("threads.file_level"),
         }
     }
 }
@@ -515,12 +515,9 @@ impl FeedbackStore {
             // The publish window's first complaint carries the
             // publish's own word.
             self.just_published = false;
-            format!(
-                "could not refresh the pull request's feedback — the published comments \
-                 are on GitHub; they will stand at the next refresh ({err})"
-            )
+            tr!("review.refresh_after_publish_failed", err = err)
         } else {
-            format!("could not refresh the pull request's feedback: {err}")
+            tr!("review.refresh_failed", err = err)
         })
     }
 

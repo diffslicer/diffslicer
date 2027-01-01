@@ -886,7 +886,7 @@ async fn install_npm(entry: &NpmEntry, root: &Path) -> Result<Placement, Install
             output
                 .status
                 .code()
-                .map_or_else(|| "unknown failure".to_owned(), |code| code.to_string())
+                .map_or_else(|| tr!("errors.unknown").to_owned(), |code| code.to_string())
         } else {
             detail.chars().take(500).collect::<String>()
         };
@@ -1158,7 +1158,10 @@ async fn ensure_entry(
     }
     // Otherwise install it; the status bar carries the activity while
     // it runs, and the notices channel carries how it ended.
-    let _ = notices.unbounded_send(Notice::Busy(format!("Downloading `{}`…", reg_entry.name())));
+    let _ = notices.unbounded_send(Notice::Busy(tr!(
+        "download.busy",
+        server = reg_entry.name()
+    )));
     match install(reg_entry, root).await {
         Ok(placement) => {
             installed.record(reg_entry.name(), reg_entry.version());
@@ -1166,16 +1169,17 @@ async fn ensure_entry(
                 tracing::warn!("the installed marker could not be saved: {err}");
             }
             rewrite(entry, placement);
-            let _ = notices.unbounded_send(Notice::Info(format!(
-                "installed `{}` {}",
-                reg_entry.name(),
-                reg_entry.version()
+            let _ = notices.unbounded_send(Notice::Info(tr!(
+                "download.installed",
+                server = reg_entry.name(),
+                version = reg_entry.version()
             )));
         }
         Err(err) => {
-            let _ = notices.unbounded_send(Notice::Error(format!(
-                "could not install `{}`: {err}",
-                reg_entry.name()
+            let _ = notices.unbounded_send(Notice::Error(tr!(
+                "download.failed",
+                server = reg_entry.name(),
+                err = err
             )));
             tracing::warn!("the install of `{}` failed: {err}", reg_entry.name());
         }
@@ -1192,44 +1196,42 @@ async fn ensure_entry(
 #[derive(Debug, thiserror::Error)]
 pub enum InstallError {
     /// The registry carries no link for this machine's platform.
-    #[error("`{name}` has no build for {platform}-{architecture}")]
+    #[error("{}", tr!("download.no_build", name = name, platform = platform, architecture = architecture))]
     NoBuild {
         name: String,
         platform: String,
         architecture: String,
     },
     /// The fetch failed — DNS, TLS, status, timeout.
-    #[error("cannot download `{url}`: {source}")]
+    #[error("{}", tr!("download.fetch", url = url, source = source))]
     Download {
         url: String,
         #[source]
         source: reqwest::Error,
     },
     /// The archive arrived but carries no member matching the name.
-    #[error("`{name}`: the downloaded archive carries no `{name}` binary")]
+    #[error("{}", tr!("download.no_binary", name = name))]
     NoMember { name: String },
     /// A container this platform cannot decode — the `tar.xz` assets
     /// have no decoder off unix, where every release ships the zips.
-    #[error("this platform cannot decode the archive's compression")]
+    #[error("{}", tr!("download.unsupported"))]
     #[cfg(not(unix))]
     ArchiveUnsupported,
     /// A tree-layout entry fetched something that is not a tree.
-    #[error("a tree-layout entry needs a tar or zip archive; the asset is not one")]
+    #[error("{}", tr!("download.tree"))]
     TreeNeedsArchive,
     /// npm and Node.js are both absent — the notice tells the user to
     /// install Node.js or the server manually.
-    #[error(
-        "`{name}` needs npm and Node.js on PATH — neither was found; install Node.js, or `{name}` manually"
-    )]
+    #[error("{}", tr!("download.node", name = name))]
     MissingNode { name: String },
     /// npm ran and failed.
-    #[error("npm could not install `{package}`: {detail}")]
+    #[error("{}", tr!("download.npm", package = package, detail = detail))]
     NpmFailed { package: String, detail: String },
     /// The package declares no bin of the expected name.
-    #[error("the package `{package}` declares no binary named `{name}`")]
+    #[error("{}", tr!("download.no_bin", package = package, name = name))]
     NoBin { package: String, name: String },
     /// A path the OS or the UTF-8 boundary refused.
-    #[error("`{}` cannot be expressed as a UTF-8 path", .0.display())]
+    #[error("{}", tr!("download.path", path = .0.display()))]
     NonUtf8Path(PathBuf),
     /// Filesystem or process work failed — including npm itself failing
     /// to spawn.
@@ -1237,13 +1239,13 @@ pub enum InstallError {
     Io(#[from] io::Error),
     /// A zip archive could not be read — corrupt download, or a
     /// container the crate refuses.
-    #[error("the zip archive could not be read: {0}")]
+    #[error("{}", tr!("download.zip", error = .0))]
     Zip(#[from] zip::result::ZipError),
     /// The marker could not be serialized.
-    #[error("the installed marker could not be serialized: {0}")]
+    #[error("{}", tr!("download.marker", error = .0))]
     Marker(String),
     /// A package manifest could not be read or parsed.
-    #[error("the manifest of `{package}` could not be read: {detail}")]
+    #[error("{}", tr!("download.manifest", package = package, detail = detail))]
     Manifest { package: String, detail: String },
 }
 

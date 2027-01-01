@@ -42,7 +42,7 @@ use gpui_kit::{
 
 use crate::{
     app::DiffslicerApp,
-    comments::{DiffComment, comment_id, comments_clipboard, side_name},
+    comments::{DiffComment, comment_id, comments_clipboard, side_label},
     entity,
     settings::{DiffModePref, TestsFilter, UiSettings},
     ui,
@@ -172,7 +172,7 @@ impl ReviewScreen {
                     .ghost()
                     .small()
                     .icon(IconName::ArrowLeft)
-                    .tooltip("Back to picker")
+                    .tooltip(tr!("review.back"))
                     .on_click(move |_, _, cx| {
                         entity::with_weak(weak_back.as_ref(), cx, Self::go_back);
                     }),
@@ -196,8 +196,8 @@ impl ReviewScreen {
                         .ghost()
                         .small()
                         .icon(IconName::BookOpen)
-                        .label("Overview…")
-                        .tooltip("Show the pull request's overview — its ends, description, and conversation")
+                        .label(tr!("overview.open"))
+                        .tooltip(tr!("overview.hint"))
                         .on_click(move |_, window, cx| {
                             entity::with_weak(weak_overview.as_ref(), cx, move |screen, cx| {
                                 screen.open_overview_sheet(window, cx);
@@ -240,40 +240,28 @@ impl ReviewScreen {
         let staged_review = matches!(self.target, ReviewTarget::WorkingTree);
         let (label, note) = match &self.target {
             ReviewTarget::Branch { .. } => (
-                "Re-split branch",
-                "The repository changed since this branch was split — the diff on screen is outdated.".to_owned(),
+                tr!("review.outdated.branch_action"),
+                tr!("review.outdated.branch").to_owned(),
             ),
             ReviewTarget::WorkingTree => {
                 // The staged review's note names what moved: the
                 // index's move, the leftovers outside it, or both.
-                let files = |count: usize| {
-                    format!(
-                        "{count} file{}",
-                        if count == 1 { "" } else { "s" }
+                let count = self.repo_watch.leftovers();
+                let note = if !self.repo_watch.staged_moved() {
+                    tr_count!("project.leftovers", count)
+                } else if count > 0 {
+                    tr!(
+                        "review.outdated.leftovers",
+                        files = tr_count!("common.files", count)
                     )
-                };
-                let note = if self.repo_watch.staged_moved() {
-                    let mut note = "The repository changed since these changes were split — the diff on screen is outdated.".to_owned();
-                    if self.repo_watch.leftovers() > 0 {
-                        use std::fmt::Write as _;
-                        let _ = write!(
-                            note,
-                            ", and {} not in the index stay out of it.",
-                            files(self.repo_watch.leftovers())
-                        );
-                    }
-                    note
                 } else {
-                    format!(
-                        "{} not in the index — untracked and unstaged changes stay out of the staged review.",
-                        files(self.repo_watch.leftovers())
-                    )
+                    tr!("review.outdated.staged").to_owned()
                 };
-                ("Re-split changes", note)
+                (tr!("review.outdated.staged_action"), note)
             }
             ReviewTarget::PullRequest { .. } => (
-                "Re-split pull request",
-                "The pull request's head moved since it was split — the diff on screen is outdated.".to_owned(),
+                tr!("review.outdated.pr_action"),
+                tr!("review.outdated.pr").to_owned(),
             ),
         };
         // The escapes' stands: the staged review's re-split rides on
@@ -294,7 +282,7 @@ impl ReviewScreen {
                         .small()
                         .icon(IconName::RefreshCw)
                         .label(label)
-                        .tooltip("Run the split again over the repository as it stands now")
+                        .tooltip(tr!("review.outdated.hint"))
                         .on_click(move |_, _, cx| {
                             entity::with_weak(weak.as_ref(), cx, Self::resplit);
                         }),
@@ -314,12 +302,12 @@ impl ReviewScreen {
                         .small()
                         .icon(gpui_kit::assets::IconName::PackagePlus)
                         .label(if self.session.staging() {
-                            "Staging…"
+                            tr!("project.staging")
                         } else {
-                            "Stage all and split"
+                            tr!("review.outdated.stage_all")
                         })
                         .disabled(self.session.staging())
-                        .tooltip("Run git add -A: stage every uncommitted change, then split again so the review reads them")
+                        .tooltip(tr!("review.outdated.stage_hint"))
                         .on_click(move |_, _, cx| {
                             entity::with_weak(weak_stage.as_ref(), cx, Self::stage_all_and_resplit);
                         }),
@@ -336,11 +324,11 @@ impl ReviewScreen {
 fn reviewing_title(target: &ReviewTarget) -> String {
     match target {
         ReviewTarget::PullRequest { number, title, .. } if !title.trim().is_empty() => {
-            format!("Reviewing PR#{number}: {title}")
+            tr!("review.title.pr_with_title", number = number, title = title)
         }
-        ReviewTarget::PullRequest { number, .. } => format!("Reviewing PR#{number}"),
-        ReviewTarget::Branch { branch } => format!("Reviewing branch {branch}"),
-        ReviewTarget::WorkingTree => "Reviewing staged changes".to_owned(),
+        ReviewTarget::PullRequest { number, .. } => tr!("review.title.pr", number = number),
+        ReviewTarget::Branch { branch } => tr!("review.title.branch", branch = branch),
+        ReviewTarget::WorkingTree => tr!("review.title.staged").to_owned(),
     }
 }
 
@@ -405,7 +393,7 @@ impl ReviewScreen {
             .when(self.pr_number().is_some(), |this| {
                 this.child(section_header(
                     SidebarSection::Reviews,
-                    "Reviews",
+                    tr!("review.sidebar.reviews"),
                     self.sidebar
                         .reviews()
                         .map(|rows| sidebar_count(rows.len(), cx)),
@@ -419,7 +407,7 @@ impl ReviewScreen {
             // Patches: the list, closed by the re-generate control.
             .child(section_header(
                 SidebarSection::Patches,
-                "Patches",
+                tr!("review.sidebar.patches"),
                 Some(sidebar_count(patches_count, cx)),
                 self.sidebar.section_open(SidebarSection::Patches),
                 weak.clone(),
@@ -433,7 +421,7 @@ impl ReviewScreen {
             })
             .child(section_header(
                 SidebarSection::Files,
-                "Files",
+                tr!("review.sidebar.files"),
                 Some(sidebar_count(files_count, cx)),
                 self.sidebar.section_open(SidebarSection::Files),
                 weak.clone(),
@@ -445,7 +433,7 @@ impl ReviewScreen {
             // control stands only while a comment is worth copying.
             .child(section_header(
                 SidebarSection::Comments,
-                "Comments",
+                tr!("review.sidebar.comments"),
                 Some(sidebar_count(self.feedback.comments().len(), cx)),
                 comments_open,
                 weak.clone(),
@@ -467,7 +455,7 @@ impl ReviewScreen {
             // the sidebar's last section.
             .child(section_header(
                 SidebarSection::View,
-                "View",
+                tr!("review.sidebar.view"),
                 None,
                 self.sidebar.section_open(SidebarSection::View),
                 weak,
@@ -501,7 +489,17 @@ fn section_header(
         SidebarSection::PullRequest => "sidebar-pr-toggle",
         SidebarSection::View => "sidebar-view-toggle",
     };
-    let verb = if open { "Hide" } else { "Show" };
+    let (label, tooltip) = if open {
+        (
+            tr!("review.sidebar.hide_section", title = title),
+            tr!("review.sidebar.hide_list", title = title),
+        )
+    } else {
+        (
+            tr!("review.sidebar.show_section", title = title),
+            tr!("review.sidebar.show_list", title = title),
+        )
+    };
     let mut button = Button::new(id)
         .debug_selector(|| id.to_owned())
         .ghost()
@@ -514,8 +512,8 @@ fn section_header(
             IconName::ChevronRight
         })
         .label(title)
-        .accessibility_label(format!("{verb} the {title} section"))
-        .tooltip(format!("{verb} the {title} list"))
+        .accessibility_label(label)
+        .tooltip(tooltip)
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, move |screen, cx| {
                 screen.toggle_sidebar_section(section, cx);
@@ -538,7 +536,7 @@ fn section_header(
 fn checks_header(screen: &ReviewScreen, cx: &gpui_kit::App) -> Button {
     section_header(
         SidebarSection::Checks,
-        "Checks",
+        tr!("review.sidebar.checks"),
         checks::checks_header_badge(screen, cx),
         screen.sidebar.section_open(SidebarSection::Checks),
         screen.weak_self.clone(),
@@ -733,11 +731,10 @@ fn review_sidebar_rows(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::A
     let Some(rows) = screen.sidebar.reviews() else {
         // No reviews' answer has stood up yet — the open's fetch is in
         // flight or the cache missed: the quiet line stands the wait.
-        return ui::status::quiet_line("No reviews yet.", cx).into_any_element();
+        return ui::status::quiet_line(tr!("review.empty.reviews"), cx).into_any_element();
     };
     if rows.is_empty() {
-        return ui::status::quiet_line("No reviews on this pull request yet.", cx)
-            .into_any_element();
+        return ui::status::quiet_line(tr!("review.empty.pr_reviews"), cx).into_any_element();
     }
 
     v_flex()
@@ -768,7 +765,7 @@ fn review_sidebar_row(
         .is_some_and(|login| login == row.author && !row.author.is_empty());
     // The counter's tooltip in its literal words — the two numbers the
     // row wears stand behind it.
-    let counter_tooltip = "Resolved | Total comments from this review".to_owned();
+    let counter_tooltip = tr!("review.sidebar.resolved_total").to_owned();
     let counter = format!("{}/{}", row.counters.resolved, row.counters.total);
     // The posting time reads at a glance — `3 days ago` — over the
     // absolute stamp's tooltip. A pending review carries no stamp yet:
@@ -808,7 +805,7 @@ fn review_sidebar_row(
                         .child(row.author.clone()),
                 )
                 .when(mine, |this| {
-                    this.child(div().text_xs().text_color(muted).child("you"))
+                    this.child(div().text_xs().text_color(muted).child(tr!("common.you")))
                 })
                 .child(ui::tag::review_state_tag(row.state, cx)),
         )
@@ -864,7 +861,7 @@ fn review_sidebar_row(
 
 fn comment_rows(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
     if screen.feedback.comments().is_empty() {
-        return ui::status::quiet_line("No comments on this review yet.", cx).into_any_element();
+        return ui::status::quiet_line(tr!("review.empty.comments"), cx).into_any_element();
     }
 
     v_flex()
@@ -978,13 +975,11 @@ fn comment_row(
         )
         // The position — filename, lines, side — recedes as muted
         // grey; no ellipsis, so a long one wraps to whole lines.
-        .child(
-            div()
-                .min_w_0()
-                .text_sm()
-                .text_color(muted)
-                .child(format!("{position} ({})", side_name(side))),
-        )
+        .child(div().min_w_0().text_sm().text_color(muted).child(tr!(
+            "comments.position",
+            position = position,
+            side = side_label(side)
+        )))
         // The comment itself reads in full-strength foreground;
         // no ellipsis, so it wraps to whole lines.
         .child(div().min_w_0().text_sm().child(text))
@@ -1012,15 +1007,15 @@ fn copy_comment_button(
                 .ghost()
                 .xsmall()
                 .icon(IconName::Copy)
-                .tooltip("Copy this comment")
-                .accessibility_label("Copy this comment")
+                .tooltip(tr!("comments.copy"))
+                .accessibility_label(tr!("comments.copy"))
                 .on_click(move |_, _, cx| {
                     cx.write_to_clipboard(ClipboardItem::new_string(text.clone()));
                     entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                         crate::app::toast(
                             screen.weak.as_ref(),
                             crate::app::Toast::Success,
-                            "Comment copied",
+                            tr!("comments.copied"),
                             cx,
                         );
                     });
@@ -1055,8 +1050,8 @@ fn delete_comment_button(
                 .debug_selector(move || selector)
                 .ghost()
                 .xsmall()
-                .label("Delete")
-                .tooltip("Delete the comment")
+                .label(tr!("common.delete"))
+                .tooltip(tr!("comments.delete"))
                 .on_click(move |_, _, cx| {
                     entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                         // The empty text withdraws the comment — the
@@ -1072,7 +1067,12 @@ fn delete_comment_button(
 fn outdated_tag() -> gpui_kit::Div {
     div()
         .debug_selector(|| "comment-outdated-tag".to_owned())
-        .child(Tag::warning().outline().small().child("outdated"))
+        .child(
+            Tag::warning()
+                .outline()
+                .small()
+                .child(tr!("threads.outdated")),
+        )
 }
 
 /// The author's name as the page draws it: a link to their profile
@@ -1123,7 +1123,11 @@ pub(super) fn discussion_markdown(id: impl Into<gpui_kit::ElementId>, text: &str
             let code = code_block.code().to_string();
             div()
                 .debug_selector(|| "copy-code-button".to_owned())
-                .child(ui::copy::copy_button("copy-code", code, "Copy code"))
+                .child(ui::copy::copy_button(
+                    "copy-code",
+                    code,
+                    tr!("markdown.copy_code"),
+                ))
         })
 }
 
@@ -1134,13 +1138,18 @@ pub(super) fn discussion_markdown(id: impl Into<gpui_kit::ElementId>, text: &str
 fn discussion_markdown_extensions() -> gpui_kit::component::text::MarkdownExtensions {
     gpui_kit::component::text::MarkdownExtensions::default()
         .block_surface("note", |_, cx| {
-            alert_surface(cx, IconName::Info, "Note", cx.theme().colors.info)
+            alert_surface(
+                cx,
+                IconName::Info,
+                tr!("markdown.note"),
+                cx.theme().colors.info,
+            )
         })
         .block_surface("tip", |_, cx| {
             alert_surface(
                 cx,
                 gpui_kit::assets::IconName::Lightbulb,
-                "Tip",
+                tr!("markdown.tip"),
                 cx.theme().colors.success,
             )
         })
@@ -1148,7 +1157,7 @@ fn discussion_markdown_extensions() -> gpui_kit::component::text::MarkdownExtens
             alert_surface(
                 cx,
                 IconName::CircleAlert,
-                "Important",
+                tr!("markdown.important"),
                 cx.theme().colors.accent,
             )
         })
@@ -1156,7 +1165,7 @@ fn discussion_markdown_extensions() -> gpui_kit::component::text::MarkdownExtens
             alert_surface(
                 cx,
                 IconName::TriangleAlert,
-                "Warning",
+                tr!("markdown.warning"),
                 cx.theme().colors.warning,
             )
         })
@@ -1164,7 +1173,7 @@ fn discussion_markdown_extensions() -> gpui_kit::component::text::MarkdownExtens
             alert_surface(
                 cx,
                 gpui_kit::assets::IconName::OctagonAlert,
-                "Caution",
+                tr!("markdown.caution"),
                 cx.theme().colors.danger,
             )
         })
@@ -1355,15 +1364,15 @@ fn view_settings_rows(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::An
         .py_1()
         .pb_2()
         .child(view_setting_row(
-            "Tests",
+            tr!("diff.tests"),
             tests_dropdown(root.as_ref(), review.as_ref(), settings.tests),
         ))
         .child(view_setting_row(
-            "Layout",
+            tr!("diff.layout"),
             layout_dropdown(root.as_ref(), review.as_ref(), settings.mode),
         ))
         .child(view_setting_row(
-            "Wrap lines",
+            tr!("diff.wrap"),
             // The switch carries no selector of its own — the wrapper
             // gives the test hook.
             div()
@@ -1413,9 +1422,9 @@ fn pr_review_rows(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::AnyEle
         .small()
         .flex_1()
         .icon(IconName::Check)
-        .label("Approve")
-        .tooltip("Approve the pull request — every new comment rides along with the review")
-        .accessibility_label("Approve the pull request")
+        .label(tr!("common.approve"))
+        .tooltip(tr!("review.actions.approve_hint"))
+        .accessibility_label(tr!("review.actions.approve"))
         .disabled(screen.publishing)
         .loading(screen.publishing)
         .on_click(move |_, _, cx| {
@@ -1429,9 +1438,9 @@ fn pr_review_rows(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::AnyEle
         .small()
         .flex_1()
         .icon(IconName::CircleX)
-        .label("Request changes")
-        .tooltip("Reject the pull request — every new comment rides along with the review")
-        .accessibility_label("Request changes on the pull request")
+        .label(tr!("review.actions.request_changes"))
+        .tooltip(tr!("review.actions.request_changes_hint"))
+        .accessibility_label(tr!("review.actions.request_changes_label"))
         .disabled(screen.publishing)
         .loading(screen.publishing)
         .on_click(move |_, _, cx| {
@@ -1447,9 +1456,9 @@ fn pr_review_rows(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::AnyEle
         // Beyond the default bundle's reach: the catalog's comment icon,
         // stood in main.rs's asset list beside it.
         .icon(gpui_kit::assets::IconName::MessageSquareText)
-        .label("Comment")
-        .tooltip("Comment without a verdict — every new comment rides along with the review")
-        .accessibility_label("Comment on the pull request")
+        .label(tr!("common.comment"))
+        .tooltip(tr!("review.actions.comment_hint"))
+        .accessibility_label(tr!("review.actions.comment"))
         .disabled(screen.publishing)
         .loading(screen.publishing)
         .on_click(move |_, _, cx| {
@@ -1478,11 +1487,11 @@ fn pr_review_rows(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::AnyEle
                 .child(comment),
         )
         .child(div().text_xs().text_color(muted).child(if drafts == 0 {
-            "No new comments to publish".to_owned()
+            tr!("review.drafts.none").to_owned()
         } else if drafts == 1 {
-            "1 comment will ride along with the review".to_owned()
+            tr!("review.drafts.one").to_owned()
         } else {
-            format!("{drafts} comments will ride along with the review")
+            tr!("review.drafts.other", drafts = drafts)
         }))
         .into_any_element()
 }
@@ -1508,7 +1517,7 @@ fn pr_sections(
             .flex_none()
             .child(section_header(
                 SidebarSection::Review,
-                "Review",
+                tr!("review.sidebar.review"),
                 None,
                 review_open,
                 weak.cloned(),
@@ -1516,7 +1525,7 @@ fn pr_sections(
             .when(review_open, |this| this.child(pr_review_rows(screen, cx)))
             .child(section_header(
                 SidebarSection::PullRequest,
-                "Pull Request",
+                tr!("review.sidebar.pull_request"),
                 None,
                 pull_request_open,
                 weak.cloned(),
@@ -1542,9 +1551,9 @@ fn pr_disposition_rows(screen: &ReviewScreen) -> gpui_kit::AnyElement {
     let weak_close = screen.weak_self.clone();
     let blocked = !screen.merge_conflicts.is_empty();
     let merge_tooltip = if blocked {
-        "Cannot be merged — this pull request contains conflicts".to_owned()
+        tr!("review.actions.conflicts_hint").to_owned()
     } else {
-        "Merge the pull request into the branch it merges into".to_owned()
+        tr!("review.actions.merge_hint").to_owned()
     };
     let merge = Button::new("pr-merge")
         .debug_selector(|| "pr-merge".to_owned())
@@ -1553,12 +1562,12 @@ fn pr_disposition_rows(screen: &ReviewScreen) -> gpui_kit::AnyElement {
         // Beyond the default bundle's reach: the catalog's own merge
         // icon, stood in main.rs's asset list beside it.
         .icon(gpui_kit::assets::IconName::GitMerge)
-        .label("Merge")
+        .label(tr!("review.actions.merge"))
         .tooltip(merge_tooltip)
         .accessibility_label(if blocked {
-            "Merge the pull request — blocked: merge conflicts"
+            tr!("review.actions.blocked")
         } else {
-            "Merge the pull request"
+            tr!("review.actions.merge_label")
         })
         .disabled(in_flight.is_some() || blocked)
         .loading(in_flight == Some(PrAction::Merge))
@@ -1574,9 +1583,9 @@ fn pr_disposition_rows(screen: &ReviewScreen) -> gpui_kit::AnyElement {
         .flex_1()
         // The catalog's closed-request icon — the bundle stands none.
         .icon(gpui_kit::assets::IconName::GitPullRequestClosed)
-        .label("Close")
-        .tooltip("Close the pull request without merging it")
-        .accessibility_label("Close the pull request")
+        .label(tr!("common.close"))
+        .tooltip(tr!("review.actions.close_hint"))
+        .accessibility_label(tr!("review.actions.close_label"))
         .disabled(in_flight.is_some())
         .loading(in_flight == Some(PrAction::Close))
         .on_click(move |_, _, cx| {
@@ -1642,8 +1651,8 @@ fn collapse_sidebar_button(weak: Option<&WeakEntity<ReviewScreen>>) -> Button {
         .ghost()
         .small()
         .icon(IconName::PanelLeftClose)
-        .tooltip("Hide the sidebar")
-        .accessibility_label("Hide the sidebar")
+        .tooltip(tr!("review.sidebar.hide"))
+        .accessibility_label(tr!("review.sidebar.hide"))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, ReviewScreen::toggle_sidebar_collapsed);
         })
@@ -1676,8 +1685,8 @@ fn expand_sidebar_button(weak: Option<WeakEntity<ReviewScreen>>) -> Button {
         .ghost()
         .small()
         .icon(IconName::PanelLeftOpen)
-        .tooltip("Show the sidebar")
-        .accessibility_label("Show the sidebar")
+        .tooltip(tr!("review.sidebar.show"))
+        .accessibility_label(tr!("review.sidebar.show"))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, ReviewScreen::toggle_sidebar_collapsed);
         })
@@ -1753,8 +1762,8 @@ fn regenerate_footer(
         .small()
         .w_full()
         .icon(IconName::RefreshCw)
-        .label("Regenerate split")
-        .tooltip("Run the split again; an optional comment steers the regrouping")
+        .label(tr!("review.regenerate.title"))
+        .tooltip(tr!("review.regenerate.hint"))
         .on_click(move |_, window, cx| {
             open_regen_dialog(weak.as_ref(), &target, window, cx);
         });
@@ -1784,15 +1793,14 @@ fn open_regen_dialog(
     window: &mut Window,
     cx: &mut gpui_kit::App,
 ) {
-    let input = cx.new(|cx| {
-        InputState::new(window, cx).placeholder("e.g. keep tests with their prod change")
-    });
+    let input =
+        cx.new(|cx| InputState::new(window, cx).placeholder(tr!("review.regenerate.placeholder")));
     // The dialog's wording follows what is being re-split.
     let changes = match target {
-        ReviewTarget::Branch { .. } => "The split runs again over this branch's changes.",
-        ReviewTarget::WorkingTree => "The split runs again over your uncommitted changes.",
+        ReviewTarget::Branch { .. } => tr!("review.regenerate.branch"),
+        ReviewTarget::WorkingTree => tr!("review.regenerate.staged"),
         ReviewTarget::PullRequest { .. } => {
-            "The split runs again over this pull request's changes."
+            tr!("review.regenerate.pr")
         }
     };
     // The selector prefills with the configured mode, read through the
@@ -1822,7 +1830,7 @@ fn open_regen_dialog(
         let cancel = Button::new("reprompt-cancel")
             .ghost()
             .small()
-            .label("Cancel")
+            .label(tr!("common.cancel"))
             .on_click(move |_, window, cx| {
                 if let Some(id) = id_cancel.get() {
                     window.close_dialog_by_id(id, cx);
@@ -1833,7 +1841,7 @@ fn open_regen_dialog(
         let id_submit = id_ref.clone();
         let submit = Button::new("reprompt-submit")
             .small()
-            .label("Regenerate")
+            .label(tr!("review.regenerate.confirm"))
             .on_click(move |_, window, cx| {
                 entity::with_weak(weak_submit.as_ref(), cx, |screen, cx| {
                     screen.submit_reprompt(&input_submit, cx);
@@ -1845,14 +1853,12 @@ fn open_regen_dialog(
         let weak_ok = weak.clone();
         let input_ok = input.clone();
         dialog
-            .title("Regenerate split")
+            .title(tr!("review.regenerate.title"))
             .child(
                 div()
                     .text_sm()
                     .text_color(cx.theme().muted_foreground)
-                    .child(format!(
-                        "{changes} An optional comment tells the model how to regroup."
-                    )),
+                    .child(tr!("review.regenerate.description", changes = changes)),
             )
             .child(Input::new(&input).w_full())
             .child(
@@ -1863,7 +1869,7 @@ fn open_regen_dialog(
                         div()
                             .text_sm()
                             .text_color(cx.theme().muted_foreground)
-                            .child("Context mode"),
+                            .child(tr!("settings.llm.context")),
                     )
                     .child(regen_context_selector(weak.as_ref(), cx)),
             )
@@ -1896,17 +1902,17 @@ fn regen_context_selector(
         .small()
         .label(context_mode_label(current))
         .child(Icon::new(IconName::ChevronDown).size_3())
-        .tooltip("How much diff context this split carries — for this split alone")
-        .accessibility_label("Context mode")
+        .tooltip(tr!("review.regenerate.context_hint"))
+        .accessibility_label(tr!("settings.llm.context"))
         .dropdown_menu(move |menu, _window, _cx| {
             menu.item(regen_context_item(
-                "Minimal",
+                tr!("diff.minimal"),
                 ContextMode::Minimal,
                 current == ContextMode::Minimal,
                 weak_menu.clone(),
             ))
             .item(regen_context_item(
-                "Full",
+                tr!("diff.full"),
                 ContextMode::Full,
                 current == ContextMode::Full,
                 weak_menu.clone(),
@@ -1933,10 +1939,10 @@ fn regen_context_item(
 }
 
 /// The context mode as the selector's label spells it.
-const fn context_mode_label(mode: ContextMode) -> &'static str {
+fn context_mode_label(mode: ContextMode) -> &'static str {
     match mode {
-        ContextMode::Minimal => "Minimal",
-        ContextMode::Full => "Full",
+        ContextMode::Minimal => tr!("diff.minimal"),
+        ContextMode::Full => tr!("diff.full"),
     }
 }
 
@@ -2092,21 +2098,21 @@ impl ReviewScreen {
         if chunk_count == 0 {
             let description = match &self.target {
                 ReviewTarget::Branch { .. } => {
-                    "This branch has no diff against its branching point."
+                    tr!("review.empty.branch")
                 }
-                ReviewTarget::WorkingTree => "There are no uncommitted changes to review.",
+                ReviewTarget::WorkingTree => tr!("review.empty.staged"),
                 ReviewTarget::PullRequest { .. } => {
-                    "This pull request has no diff against its branching point."
+                    tr!("review.empty.pr")
                 }
             };
-            return Some(ui::status::empty_state("No changes to review", description));
+            return Some(ui::status::empty_state(
+                tr!("review.empty.no_changes"),
+                description,
+            ));
         }
         // The Tests filter hides every chunk — nothing of the diff to show.
         (visible_count == 0).then(|| {
-            ui::status::empty_state(
-                "No chunks to review",
-                "Every chunk is hidden by the current Tests filter.",
-            )
+            ui::status::empty_state(tr!("review.empty.no_chunks"), tr!("review.empty.hidden"))
         })
     }
 
@@ -2116,7 +2122,7 @@ impl ReviewScreen {
     /// what actually runs — the bar is the source of truth; the pane
     /// stands on the mood.
     fn loading_view(&self, cx: &Context<Self>) -> gpui_kit::AnyElement {
-        let mood = self.session.loading_mood().to_owned();
+        let mood = self.session.loading_mood();
         // The handler outlives the render — own the handle.
         let weak_cancel = self.weak_self.clone();
         div()
@@ -2131,9 +2137,9 @@ impl ReviewScreen {
                         Button::new("cancel-split")
                             .ghost()
                             .small()
-                            .label("Cancel")
+                            .label(tr!("common.cancel"))
                             .debug_selector(|| "cancel-split".to_owned())
-                            .tooltip("Cancel the split and go back (Esc)")
+                            .tooltip(tr!("review.cancel_hint"))
                             .on_click(move |_, _, cx| {
                                 entity::with_weak(weak_cancel.as_ref(), cx, Self::cancel_split);
                             }),
@@ -2173,7 +2179,7 @@ impl ReviewScreen {
             )
             .child(
                 Button::new("retry-review")
-                    .label("Try again")
+                    .label(tr!("common.try_again"))
                     .on_click(move |_, _, cx| {
                         entity::with_weak(weak_retry.as_ref(), cx, Self::retry);
                     }),
@@ -2187,7 +2193,7 @@ impl ReviewScreen {
     /// until its answer does.
     fn blocked_pane(&self, message: &str, base: &str, cx: &Context<Self>) -> impl IntoElement {
         let weak_fetch = self.weak_self.clone();
-        let tooltip = format!("Run git fetch origin {base} — the review re-runs on what it lands");
+        let tooltip = tr!("review.fetch_hint", base = base);
         ui::status::centered()
             .child(
                 Icon::new(IconName::TriangleAlert)
@@ -2204,9 +2210,9 @@ impl ReviewScreen {
                 Button::new("fetch-base-branch")
                     .debug_selector(|| "fetch-base-branch".to_owned())
                     .label(if self.session.base_fetching() {
-                        "Fetching…"
+                        tr!("review.fetching_branch")
                     } else {
-                        "Fetch base branch"
+                        tr!("review.fetch_base")
                     })
                     .disabled(self.session.base_fetching())
                     .tooltip(tooltip)
@@ -2230,7 +2236,7 @@ fn find_bar(
     let muted = cx.theme().muted_foreground;
 
     let count = if find.matches.is_empty() {
-        "No results".to_owned()
+        tr!("review.find.no_results").to_owned()
     } else {
         format!("{}/{}", find.current + 1, find.matches.len())
     };
@@ -2271,8 +2277,8 @@ fn find_bar(
                     .ghost()
                     .xsmall()
                     .icon(IconName::ChevronUp)
-                    .accessibility_label("Previous match")
-                    .tooltip("Previous match (Shift+Enter)")
+                    .accessibility_label(tr!("review.find.previous"))
+                    .tooltip(tr!("review.find.previous_hint"))
                     .on_click(move |_, _, cx| {
                         entity::with_weak(weak_prev.as_ref(), cx, |screen, cx| {
                             screen.find_prev(cx);
@@ -2284,8 +2290,8 @@ fn find_bar(
                     .ghost()
                     .xsmall()
                     .icon(IconName::ChevronDown)
-                    .accessibility_label("Next match")
-                    .tooltip("Next match (Enter)")
+                    .accessibility_label(tr!("review.find.next"))
+                    .tooltip(tr!("review.find.next_hint"))
                     .on_click(move |_, _, cx| {
                         entity::with_weak(weak_next.as_ref(), cx, |screen, cx| {
                             screen.find_next(cx);
@@ -2297,8 +2303,8 @@ fn find_bar(
                     .ghost()
                     .xsmall()
                     .icon(IconName::Close)
-                    .accessibility_label("Close the find bar")
-                    .tooltip("Close the find bar (Esc)")
+                    .accessibility_label(tr!("review.find.close"))
+                    .tooltip(tr!("review.find.close_hint"))
                     .on_click(move |_, _, cx| {
                         entity::with_weak(weak_close.as_ref(), cx, |screen, cx| {
                             screen.close_find(cx);
@@ -2357,25 +2363,24 @@ fn span_highlights(screen: &ReviewScreen, cx: &Context<ReviewScreen>) -> Vec<Dif
 pub(super) fn progress_status_line(progress: Option<&ReviewProgress>) -> Option<String> {
     match progress {
         None => None,
-        Some(ReviewProgress::ResolvingRefs) => Some("Resolving what to review…".to_owned()),
-        Some(ReviewProgress::CheckingBase { branch }) => Some(format!(
-            "Checking base branch `{branch}` against {}…",
-            diffslicer_core::git::GITHUB_REMOTE
+        Some(ReviewProgress::ResolvingRefs) => Some(tr!("review.progress.resolving").to_owned()),
+        Some(ReviewProgress::CheckingBase { branch }) => Some(tr!(
+            "review.progress.checking_base",
+            branch = branch,
+            remote = diffslicer_core::git::GITHUB_REMOTE
         )),
         Some(ReviewProgress::FetchingPullHead { number }) => {
             // A `git fetch` off the remote, not a forge API call —
             // the remote may be GitHub, GitLab, or Gitea.
-            Some(format!("Fetching pull request #{number}…"))
+            Some(tr!("review.progress.fetching_pr", number = number))
         }
         Some(ReviewProgress::EnsuringLanguageServers) => {
-            Some("Checking language servers…".to_owned())
+            Some(tr!("review.progress.servers").to_owned())
         }
-        Some(ReviewProgress::ComputingDiff) => Some("Computing the diff…".to_owned()),
-        Some(ReviewProgress::CacheHit) => Some("Serving the stored review…".to_owned()),
-        Some(ReviewProgress::CacheMiss) => {
-            Some("No stored split for this diff — reviewing it fresh…".to_owned())
-        }
-        Some(ReviewProgress::UpdatingWorktree) => Some("Updating the worktree…".to_owned()),
+        Some(ReviewProgress::ComputingDiff) => Some(tr!("review.progress.computing").to_owned()),
+        Some(ReviewProgress::CacheHit) => Some(tr!("review.progress.cached").to_owned()),
+        Some(ReviewProgress::CacheMiss) => Some(tr!("review.progress.fresh").to_owned()),
+        Some(ReviewProgress::UpdatingWorktree) => Some(tr!("review.progress.worktree").to_owned()),
         Some(ReviewProgress::Split(event)) => split_status_line(Some(event)),
     }
 }
@@ -2385,17 +2390,25 @@ pub(super) fn progress_status_line(progress: Option<&ReviewProgress>) -> Option<
 fn split_status_line(event: Option<&SplitEvent>) -> Option<String> {
     match event {
         None => None,
-        Some(SplitEvent::UpdatingWorktree) => Some("Updating the worktree…".to_owned()),
-        Some(SplitEvent::GettingDiff) => Some("Getting the diff…".to_owned()),
-        Some(SplitEvent::ParsingDiff) => Some("Parsing the diff…".to_owned()),
-        Some(SplitEvent::LSPServerStarted { server, .. }) => Some(format!("{server} started")),
-        Some(SplitEvent::LSPWaiting { server }) => Some(format!("Waiting for {server}…")),
+        Some(SplitEvent::UpdatingWorktree) => Some(tr!("review.progress.worktree").to_owned()),
+        Some(SplitEvent::GettingDiff) => Some(tr!("review.progress.diff").to_owned()),
+        Some(SplitEvent::ParsingDiff) => Some(tr!("review.progress.parsing").to_owned()),
+        Some(SplitEvent::LSPServerStarted { server, .. }) => {
+            Some(tr!("review.progress.started", server = server))
+        }
+        Some(SplitEvent::LSPWaiting { server }) => {
+            Some(tr!("review.progress.waiting", server = server))
+        }
         Some(SplitEvent::GettingLSPReferences {
             processed, total, ..
-        }) => Some(format!("Analyzing files {processed}/{total}")),
-        Some(SplitEvent::PromptingModel) => Some("Asking the model…".to_owned()),
-        Some(SplitEvent::SplitRejected { .. }) => Some("Revising the grouping…".to_owned()),
-        Some(SplitEvent::Completed) => Some("Done".to_owned()),
+        }) => Some(tr!(
+            "review.progress.analyzing",
+            processed = processed,
+            total = total
+        )),
+        Some(SplitEvent::PromptingModel) => Some(tr!("review.progress.asking").to_owned()),
+        Some(SplitEvent::SplitRejected { .. }) => Some(tr!("review.progress.revising").to_owned()),
+        Some(SplitEvent::Completed) => Some(tr!("review.progress.done").to_owned()),
     }
 }
 
@@ -2447,8 +2460,8 @@ fn copy_path_button(
         .ghost()
         .xsmall()
         .icon(IconName::Copy)
-        .tooltip("Copy path")
-        .accessibility_label(format!("Copy the path {path}"))
+        .tooltip(tr!("file.copy"))
+        .accessibility_label(tr!("file.copy_label", path = path))
         .on_click(move |_, _, cx| {
             cx.write_to_clipboard(ClipboardItem::new_string(path.clone()));
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
@@ -2479,7 +2492,7 @@ fn copied_bubble(cx: &gpui_kit::App) -> gpui_kit::AnyElement {
         .py_0p5()
         .px_2()
         .text_xs()
-        .child("Copied")
+        .child(tr!("common.copied"))
         .into_any_element()
 }
 
@@ -2508,14 +2521,14 @@ fn file_details_toggle(
         .xsmall()
         .icon(IconName::Info)
         .tooltip(if open {
-            "Hide file details"
+            tr!("file.hide")
         } else {
-            "File details"
+            tr!("file.details")
         })
         .accessibility_label(if open {
-            format!("Hide details of {path}")
+            tr!("file.hide_label", path = path)
         } else {
-            format!("Show details of {path}")
+            tr!("file.show_label", path = path)
         })
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
@@ -2536,8 +2549,8 @@ fn view_file_contents(path: &str, weak: Option<&WeakEntity<ReviewScreen>>) -> Bu
         .ghost()
         .xsmall()
         .icon(IconName::FileText)
-        .tooltip("View whole file")
-        .accessibility_label(format!("View the whole file: {path}"))
+        .tooltip(tr!("file.whole"))
+        .accessibility_label(tr!("file.whole_label", path = path))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                 screen.reveal_file_contents(path.clone(), cx);
@@ -2553,8 +2566,8 @@ fn back_to_diff(path: &str, weak: Option<&WeakEntity<ReviewScreen>>) -> Button {
         .ghost()
         .xsmall()
         .icon(IconName::ArrowLeft)
-        .tooltip("Back to diff")
-        .accessibility_label(format!("Back to the diff of {path}"))
+        .tooltip(tr!("file.back"))
+        .accessibility_label(tr!("file.back_label", path = path))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, ReviewScreen::hide_file_contents);
         })
@@ -2654,10 +2667,10 @@ fn render_file_details(
     };
     v_flex()
         .gap_1()
-        .child(row("Path", details.path.clone()))
-        .child(row("Language", details.language.clone()))
+        .child(row(tr!("file.path"), details.path.clone()))
+        .child(row(tr!("file.language"), details.language.clone()))
         .when(details.binary, |this| {
-            this.child(row("Binary", "yes".to_owned()))
+            this.child(row(tr!("file.binary"), tr!("common.yes").to_owned()))
         })
         // Git's own lines — modes, similarity, rename sources — read
         // better verbatim than re-labelled.
@@ -2899,8 +2912,8 @@ fn render_comment_card(
     let edit = Button::new(format!("comment-edit-{path}-{start}-{end}"))
         .ghost()
         .xsmall()
-        .label("Edit")
-        .tooltip("Edit the comment")
+        .label(tr!("common.edit"))
+        .tooltip(tr!("comments.edit"))
         .on_click(move |_, window, cx| {
             entity::with_weak(weak_edit.as_ref(), cx, |screen, cx| {
                 screen.start_comment(path_edit.clone(), side, start, end, window, cx);
@@ -2911,8 +2924,8 @@ fn render_comment_card(
     let delete = Button::new(format!("comment-delete-{path}-{start}-{end}"))
         .ghost()
         .xsmall()
-        .label("Delete")
-        .tooltip("Delete the comment")
+        .label(tr!("common.delete"))
+        .tooltip(tr!("comments.delete"))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak_delete.as_ref(), cx, |screen, cx| {
                 screen.save_comment(path_delete.clone(), side, start, end, "", cx);
@@ -2996,9 +3009,9 @@ fn copy_comments_button(weak: Option<WeakEntity<ReviewScreen>>) -> Button {
         .small()
         .flex_1()
         .icon(IconName::Copy)
-        .label("Copy comments")
-        .tooltip("Copy this review's comments with their positions — outdated ones are left out")
-        .accessibility_label("Copy this review's comments")
+        .label(tr!("comments.copy_all"))
+        .tooltip(tr!("comments.copy_all_hint"))
+        .accessibility_label(tr!("comments.copy_all_label"))
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
                 if screen.feedback.comments().is_empty() {
@@ -3006,7 +3019,7 @@ fn copy_comments_button(weak: Option<WeakEntity<ReviewScreen>>) -> Button {
                     crate::app::toast(
                         screen.weak.as_ref(),
                         crate::app::Toast::Info,
-                        "No comments yet",
+                        tr!("comments.empty"),
                         cx,
                     );
                     return;
@@ -3018,7 +3031,7 @@ fn copy_comments_button(weak: Option<WeakEntity<ReviewScreen>>) -> Button {
                     crate::app::toast(
                         screen.weak.as_ref(),
                         crate::app::Toast::Info,
-                        "Every comment is outdated — nothing to copy",
+                        tr!("comments.outdated"),
                         cx,
                     );
                     return;
@@ -3028,9 +3041,9 @@ fn copy_comments_button(weak: Option<WeakEntity<ReviewScreen>>) -> Button {
                     screen.current_comments_clipboard(),
                 ));
                 let message = if count == 1 {
-                    "1 comment copied".to_owned()
+                    tr!("comments.copied_count.one").to_owned()
                 } else {
-                    format!("{count} comments copied")
+                    tr!("comments.copied_count.other", count = count)
                 };
                 // A confirmation, not a failure: the plain toast that fades.
                 crate::app::toast(
@@ -3298,11 +3311,15 @@ fn render_thread_card(
         .debug_selector(move || format!("thread-resolve-{resolve_label_id}"))
         .ghost()
         .xsmall()
-        .label(if resolved { "Unresolve" } else { "Resolve" })
-        .tooltip(if resolved {
-            "Unresolve this thread on GitHub"
+        .label(if resolved {
+            tr!("threads.unresolve")
         } else {
-            "Resolve this thread on GitHub"
+            tr!("threads.resolve")
+        })
+        .tooltip(if resolved {
+            tr!("threads.unresolve_hint")
+        } else {
+            tr!("threads.resolve_hint")
         })
         .on_click(move |_, _, cx| {
             // The outer closure is `Fn`: the inner one gets its own
@@ -3320,8 +3337,8 @@ fn render_thread_card(
             .debug_selector(move || format!("thread-collapse-{collapse_label_id}"))
             .ghost()
             .xsmall()
-            .label("Collapse")
-            .tooltip("Collapse the thread back to its strip")
+            .label(tr!("threads.collapse"))
+            .tooltip(tr!("threads.collapse_hint"))
             .on_click(move |_, _, cx| {
                 let node_id = collapse_node_id.clone();
                 entity::with_weak(weak_collapse.as_ref(), cx, move |screen, cx| {
@@ -3406,7 +3423,6 @@ fn render_fold_header(
     let header_node_id = card.node_id.clone();
     let header_label_id = card.node_id.clone();
     let count = card.comments.len();
-    let count_label = if count == 1 { "comment" } else { "comments" };
     h_flex()
         .id(format!("thread-fold-header-{}", card.node_id))
         .debug_selector(move || format!("thread-fold-header-{header_label_id}"))
@@ -3428,7 +3444,7 @@ fn render_fold_header(
             .size_3()
             .text_color(muted),
         )
-        .child(format!("{count} {count_label}"))
+        .child(tr_count!("threads.count", count))
         .into_any_element()
 }
 
@@ -3445,11 +3461,6 @@ fn render_resolved_strip(
     let strip_node_id = card.node_id.clone();
     let strip_label_id = card.node_id.clone();
     let count = card.comments.len();
-    let label = if count == 1 {
-        "comment".to_owned()
-    } else {
-        "comments".to_owned()
-    };
     h_flex()
         .id(format!("thread-strip-{}", card.node_id))
         .debug_selector(move || format!("thread-strip-{strip_label_id}"))
@@ -3472,7 +3483,7 @@ fn render_resolved_strip(
                 .size_3()
                 .text_color(cx.theme().success),
         )
-        .child(format!("resolved — {count} {label}"))
+        .child(tr_count!("threads.resolved", count))
         .into_any_element()
 }
 
@@ -3614,8 +3625,8 @@ fn render_optimistic_reply(
             .debug_selector(move || format!("optimistic-delete-{comment_id}"))
             .ghost()
             .xsmall()
-            .label("Delete")
-            .tooltip("Delete this reply on GitHub")
+            .label(tr!("common.delete"))
+            .tooltip(tr!("threads.delete_reply"))
             .on_click(move |_, _, cx| {
                 entity::with_weak(weak_delete.as_ref(), cx, move |screen, cx| {
                     screen.delete_thread_comment(comment_id, cx);
@@ -3632,10 +3643,19 @@ fn render_optimistic_reply(
             h_flex()
                 .gap_2()
                 .items_center()
-                .child(ui::avatar::comment_avatar(reviewer_avatar, "you", cx))
-                .child(div().text_sm().text_color(muted).child("you"))
+                .child(ui::avatar::comment_avatar(
+                    reviewer_avatar,
+                    tr!("common.you"),
+                    cx,
+                ))
+                .child(div().text_sm().text_color(muted).child(tr!("common.you")))
                 .when(pending, |this| {
-                    this.child(div().text_xs().text_color(muted).child("posting…"))
+                    this.child(
+                        div()
+                            .text_xs()
+                            .text_color(muted)
+                            .child(tr!("comments.pending")),
+                    )
                 }),
         )
         .child(

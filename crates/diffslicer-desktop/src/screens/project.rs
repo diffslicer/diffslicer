@@ -54,7 +54,9 @@ use crate::{
 
 /// The uncommitted row's label — and the text the search matches it
 /// against.
-const STAGED_LABEL: &str = "staged changes";
+fn staged_label() -> &'static str {
+    tr!("project.staged")
+}
 
 /// The picker's tabs: the review sources the list splits into. The bar
 /// lays them out in this order; a tab whose source cannot apply hides.
@@ -76,11 +78,11 @@ impl ProjectTab {
     const ALL: [Self; 3] = [Self::PullRequests, Self::Local, Self::Remote];
 
     /// The tab's label on the bar.
-    const fn label(self) -> &'static str {
+    fn label(self) -> &'static str {
         match self {
-            Self::PullRequests => "Pull Requests",
-            Self::Local => "Local Branches",
-            Self::Remote => "Remote Branches",
+            Self::PullRequests => tr!("project.pull_requests"),
+            Self::Local => tr!("project.local"),
+            Self::Remote => tr!("project.remote"),
         }
     }
 }
@@ -221,11 +223,7 @@ impl ProjectScreen {
         // The search input and the list need the window at hand; they are
         // built once and never replaced — every refresh updates the
         // delegate's rows in place.
-        let search = cx.new(|cx| {
-            let mut input = InputState::new(window, cx);
-            input.set_placeholder("Search branches…", window, cx);
-            input
-        });
+        let search = cx.new(|cx| crate::i18n::search_input("project.search", window, cx));
         let list = cx.new(|cx| ListState::new(delegate, window, cx));
         let subs = Self::wire(cx, &search, &list, watcher.as_ref());
         Self::spawn_repo_watch(cx);
@@ -327,12 +325,7 @@ impl ProjectScreen {
             stack.update(cx, |stack, cx| {
                 stack.pop(NavMotion::Immediate, cx);
             });
-            crate::app::toast(
-                self.weak.as_ref(),
-                Toast::Error,
-                "the review worker is gone — restart the app",
-                cx,
-            );
+            crate::app::toast(self.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
         }
     }
 
@@ -485,15 +478,13 @@ impl ProjectScreen {
             worker::Job::StageAll { repo, reply: tx },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::StageAll, "Staging changes…".to_owned())),
+                bar: Some((
+                    Activity::StageAll,
+                    tr!("project.staging_changes").to_owned(),
+                )),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.staging = false;
-                    crate::app::toast(
-                        screen.weak.as_ref(),
-                        Toast::Error,
-                        "the review worker is gone — restart the app",
-                        cx,
-                    );
+                    crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
                 })),
                 on_outcome: Rc::new(move |screen: &mut Self, outcome, cx| {
                     screen.staging = false;
@@ -502,10 +493,7 @@ impl ProjectScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Success,
-                                format!(
-                                    "Staged {count} file{} into the index",
-                                    if count == 1 { "" } else { "s" },
-                                ),
+                                tr_count!("project.stage_count", count),
                                 cx,
                             );
                             screen.refresh_branches(cx);
@@ -517,7 +505,7 @@ impl ProjectScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("cannot stage the changes: {err}"),
+                                tr!("project.stage_failed", err = err),
                                 cx,
                             );
                         }
@@ -527,7 +515,7 @@ impl ProjectScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                "the stage-all job was lost — try again",
+                                tr!("project.stage_lost"),
                                 cx,
                             );
                         }
@@ -865,27 +853,25 @@ impl ProjectScreen {
         let count = self.info.unstaged.unwrap_or_default();
         // The handler outlives the render — own the handle.
         let weak = self.weak_self.clone();
-        ui::banner::warning(
-            format!(
-                "{count} file{} not in the index — untracked and unstaged changes stay out of the staged review.",
-                if count == 1 { "" } else { "s" },
-            ),
-            cx,
-        )
-        .debug_selector(|| "stage-all-strip".to_owned())
-        .child(
-            Button::new("stage-all")
-                .warning()
-                .small()
-                .icon(IconName::Plus)
-                .label(if self.staging { "Staging…" } else { "Stage all" })
-                .disabled(self.staging)
-                .tooltip("Run git add -A: stage every uncommitted change so the staged review reads it")
-                .on_click(move |_, _, cx| {
-                    entity::with_weak(weak.as_ref(), cx, Self::stage_all);
-                }),
-        )
-        .into_any_element()
+        ui::banner::warning(tr_count!("project.leftovers", count), cx)
+            .debug_selector(|| "stage-all-strip".to_owned())
+            .child(
+                Button::new("stage-all")
+                    .warning()
+                    .small()
+                    .icon(IconName::Plus)
+                    .label(if self.staging {
+                        tr!("project.staging")
+                    } else {
+                        tr!("common.stage_all")
+                    })
+                    .disabled(self.staging)
+                    .tooltip(tr!("project.stage_hint"))
+                    .on_click(move |_, _, cx| {
+                        entity::with_weak(weak.as_ref(), cx, Self::stage_all);
+                    }),
+            )
+            .into_any_element()
     }
 
     /// The git-provider dropdown: Auto-detect, Disabled, and every
@@ -899,19 +885,19 @@ impl ProjectScreen {
             .debug_selector(|| "project-provider-dropdown".to_owned())
             .ghost()
             .small()
-            .label(format!("Git provider: {}", current.label()))
+            .label(tr!("project.provider_label", provider = current.label()))
             .child(Icon::new(IconName::ChevronDown).size_3())
-            .tooltip("Which git provider serves this repository")
-            .accessibility_label("Git provider")
+            .tooltip(tr!("project.provider_hint"))
+            .accessibility_label(tr!("project.provider"))
             .dropdown_menu(move |menu, _window, _cx| {
                 let mut menu = menu.item(provider_item(
-                    "Auto-detect".to_owned(),
+                    tr!("project.auto").to_owned(),
                     RepoProviderSelection::Auto,
                     current == RepoProviderSelection::Auto,
                     weak.clone(),
                 ));
                 menu = menu.item(provider_item(
-                    "Disabled".to_owned(),
+                    tr!("project.disabled").to_owned(),
                     RepoProviderSelection::Disabled,
                     current == RepoProviderSelection::Disabled,
                     weak.clone(),
@@ -944,13 +930,13 @@ impl ProjectScreen {
             .h_8()
             .selected(selected)
             .debug_selector(|| "staged-strip".to_owned())
-            .accessibility_label(STAGED_LABEL)
+            .accessibility_label(staged_label())
             .child(
                 h_flex()
                     .gap_2()
                     .items_center()
                     .overflow_hidden()
-                    .child(div().text_ellipsis().child(STAGED_LABEL))
+                    .child(div().text_ellipsis().child(staged_label()))
                     .child(
                         div()
                             .text_sm()
@@ -1305,7 +1291,8 @@ impl PickerDelegate {
     /// uncommitted changes, and the query (when there is one) matches
     /// the row's label.
     fn staged_visible(&self) -> bool {
-        self.working_tree.is_some() && (self.query.is_empty() || STAGED_LABEL.contains(&self.query))
+        self.working_tree.is_some()
+            && (self.query.is_empty() || staged_label().to_lowercase().contains(&self.query))
     }
 
     /// Swap the rows under a standing list: the branches, remote refs,
@@ -1379,13 +1366,9 @@ impl PickerDelegate {
         };
         let mut parts: Vec<String> = Vec::new();
         if let Some(branch) = &self.current {
-            parts.push(format!("on {branch}"));
+            parts.push(tr!("project.on_branch", branch = branch));
         }
-        parts.push(format!(
-            "{} file{}",
-            stats.files,
-            if stats.files == 1 { "" } else { "s" }
-        ));
+        parts.push(tr_count!("common.files", stats.files));
         if stats.added + stats.deleted > 0 {
             parts.push(format!("+{} −{}", stats.added, stats.deleted));
         }
@@ -1498,7 +1481,7 @@ impl PickerDelegate {
                             Tag::color(ColorName::Green)
                                 .outline()
                                 .small()
-                                .child("current"),
+                                .child(tr!("project.current")),
                         )
                     })
                     .when_some(row.base.as_ref(), |this, base| {
@@ -1542,11 +1525,11 @@ impl PickerDelegate {
         // and the base the request merges into.
         let mut detail: Vec<String> = Vec::new();
         if !pr.author.is_empty() {
-            detail.push(format!("by {}", pr.author));
+            detail.push(tr!("project.by", author = pr.author));
         }
         match (pr.fork, pr.head_repo.as_deref()) {
-            (true, Some(head_repo)) => detail.push(format!("from {head_repo}")),
-            (true, None) => detail.push("from a fork".to_owned()),
+            (true, Some(head_repo)) => detail.push(tr!("project.from_repo", head_repo = head_repo)),
+            (true, None) => detail.push(tr!("project.from_fork").to_owned()),
             (false, _) => {
                 if !pr.head_ref.is_empty() {
                     detail.push(pr.head_ref.clone());
@@ -1586,7 +1569,7 @@ impl PickerDelegate {
                             Tag::color(ColorName::Purple)
                                 .outline()
                                 .small()
-                                .child("fork"),
+                                .child(tr!("project.fork")),
                         )
                     })
                     .when(!detail.is_empty(), |this| {
@@ -1676,12 +1659,12 @@ impl ListDelegate for PickerDelegate {
     ) -> impl IntoElement {
         let muted = cx.theme().muted_foreground;
         let message = match (self.active, self.query.is_empty()) {
-            (ProjectTab::PullRequests, true) => "No open pull requests",
-            (ProjectTab::PullRequests, false) => "No pull requests match the search",
-            (ProjectTab::Local, true) => "No branches in this repository",
-            (ProjectTab::Local, false) => "No branches match the search",
-            (ProjectTab::Remote, true) => "No remote branches",
-            (ProjectTab::Remote, false) => "No remote branches match the search",
+            (ProjectTab::PullRequests, true) => tr!("project.empty.pull_requests"),
+            (ProjectTab::PullRequests, false) => tr!("project.empty.no_matching_requests"),
+            (ProjectTab::Local, true) => tr!("project.empty.local"),
+            (ProjectTab::Local, false) => tr!("project.empty.no_matching_local"),
+            (ProjectTab::Remote, true) => tr!("project.empty.remote"),
+            (ProjectTab::Remote, false) => tr!("project.empty.no_matching_remote"),
         };
         v_flex()
             .debug_selector(|| "picker-empty".to_owned())

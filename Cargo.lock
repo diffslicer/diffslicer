@@ -3066,6 +3066,7 @@ dependencies = [
  "reqwest 0.13.1",
  "rig",
  "ropey",
+ "rust-i18n",
  "secrecy",
  "serde",
  "serde_json",

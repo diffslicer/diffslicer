@@ -308,7 +308,12 @@ impl ReviewScreen {
             return;
         }
         if !quiet {
-            activity::acquire(self.weak.as_ref(), Activity::Checks, "Fetching checks…", cx);
+            activity::acquire(
+                self.weak.as_ref(),
+                Activity::Checks,
+                tr!("checks.fetching"),
+                cx,
+            );
         }
         let repo = self.repo_root.clone();
         let (tx, rx) = futures::channel::oneshot::channel();
@@ -453,7 +458,7 @@ impl ReviewScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 crate::app::Toast::Error,
-                "the review worker is gone — restart the app",
+                tr!("errors.worker"),
                 cx,
             );
             cx.notify();
@@ -472,7 +477,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 crate::app::Toast::Success,
-                                format!("Approved workflow run {id}"),
+                                tr!("checks.approved", id = id),
                                 cx,
                             );
                             screen.fetch_checks_quiet(cx);
@@ -481,7 +486,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 crate::app::Toast::Error,
-                                format!("could not approve the workflow run: {err}"),
+                                tr!("checks.approve_failed", err = err),
                                 cx,
                             );
                         }
@@ -540,7 +545,7 @@ impl ReviewScreen {
             crate::app::toast(
                 self.weak.as_ref(),
                 crate::app::Toast::Error,
-                "the review worker is gone — restart the app",
+                tr!("errors.worker"),
                 cx,
             );
             cx.notify();
@@ -556,7 +561,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 crate::app::Toast::Success,
-                                "Re-run started",
+                                tr!("checks.rerun_started"),
                                 cx,
                             );
                             screen.fetch_checks_quiet(cx);
@@ -565,7 +570,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 crate::app::Toast::Error,
-                                format!("could not re-run the workflow runs: {err}"),
+                                tr!("checks.rerun_failed", err = err),
                                 cx,
                             );
                         }
@@ -819,9 +824,17 @@ pub(super) fn job_time_text(
 /// `4m 32s` under an hour, `1h 5m` beyond.
 fn format_duration(secs: u64) -> String {
     match secs {
-        0..=59 => format!("{secs}s"),
-        60..=3599 => format!("{}m {:02}s", secs / 60, secs % 60),
-        _ => format!("{}h {}m", secs / 3600, (secs % 3600) / 60),
+        0..=59 => tr!("checks.duration.seconds", secs = secs),
+        60..=3599 => tr!(
+            "checks.duration.minutes",
+            minutes = secs / 60,
+            seconds = format!("{:02}", secs % 60)
+        ),
+        _ => tr!(
+            "checks.duration.hours",
+            hours = secs / 3600,
+            minutes = (secs % 3600) / 60
+        ),
     }
 }
 
@@ -830,9 +843,13 @@ fn format_duration(secs: u64) -> String {
 /// `running 1h 5m` past the hour.
 fn format_elapsed(secs: u64) -> String {
     match secs {
-        0..=59 => "running".to_owned(),
-        60..=3599 => format!("running {}m", secs / 60),
-        _ => format!("running {}h {}m", secs / 3600, (secs % 3600) / 60),
+        0..=59 => tr!("checks.running").to_owned(),
+        60..=3599 => tr!("checks.running_minutes", minutes = secs / 60),
+        _ => tr!(
+            "checks.running_hours",
+            hours = secs / 3600,
+            minutes = (secs % 3600) / 60
+        ),
     }
 }
 
@@ -1124,7 +1141,7 @@ fn checks_body(screen: &ReviewScreen, cx: &gpui_kit::App) -> gpui_kit::AnyElemen
 /// The Checks section's wait: the fetch's spinner over its words — the
 /// section stands its own progress while no answer stands up.
 fn checks_loading_row(cx: &gpui_kit::App) -> gpui_kit::AnyElement {
-    ui::status::loading_line("Fetching checks…", cx)
+    ui::status::loading_line(tr!("checks.fetching"), cx)
         .debug_selector(|| "checks-loading-row".to_owned())
         .into_any_element()
 }
@@ -1132,7 +1149,7 @@ fn checks_loading_row(cx: &gpui_kit::App) -> gpui_kit::AnyElement {
 /// The Checks section's quiet line: no checks standing — an answer
 /// that carries none, or none fetched yet and none fetching.
 fn no_checks_row(cx: &gpui_kit::App) -> gpui_kit::AnyElement {
-    ui::status::quiet_line("No checks yet", cx).into_any_element()
+    ui::status::quiet_line(tr!("checks.empty"), cx).into_any_element()
 }
 
 /// The Checks section's error row (D2): the fetch's complaint standing
@@ -1150,7 +1167,7 @@ fn checks_error_row(
     ui::row::Row::new("checks-error-row")
         .debug_selector("checks-error-row")
         // The tooltip in its literal words — the row's click retries.
-        .tooltip("Click to retry")
+        .tooltip(tr!("checks.retry"))
         .on_click(move |_, _, cx| {
             let weak = weak.clone();
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
@@ -1162,7 +1179,7 @@ fn checks_error_row(
                 .gap_2()
                 .items_center()
                 .min_w_0()
-                .child(div().flex_none().text_sm().child("Couldn't load checks"))
+                .child(div().flex_none().text_sm().child(tr!("checks.load_failed")))
                 .child(
                     div()
                         .flex_1()
@@ -1193,7 +1210,7 @@ fn pending_error_row(error: &str, cx: &gpui_kit::App) -> gpui_kit::AnyElement {
                     div()
                         .flex_none()
                         .text_sm()
-                        .child("Couldn't load runs awaiting approval"),
+                        .child(tr!("checks.pending_failed")),
                 )
                 .child(
                     div()
@@ -1293,9 +1310,9 @@ fn pending_run_row(
         .small()
         .flex_none()
         .icon(IconName::Check)
-        .label("Approve")
-        .tooltip("Approve the workflow run — the fork's CI starts on the approval")
-        .accessibility_label(format!("Approve workflow run {run_id}"))
+        .label(tr!("common.approve"))
+        .tooltip(tr!("checks.approve_hint"))
+        .accessibility_label(tr!("checks.approve_label", run_id = run_id))
         .disabled(approving)
         .loading(approving)
         .on_click(move |_, _, cx| {
@@ -1377,14 +1394,11 @@ fn rerun_button(
     };
     let (label, tooltip) = if failed_only {
         (
-            "Re-run failed",
-            "Re-run only the failed jobs of the workflow runs behind the head's failed or cancelled checks",
+            tr!("checks.rerun_failed_jobs"),
+            tr!("checks.rerun_failed_hint"),
         )
     } else {
-        (
-            "Re-run all",
-            "Re-run every job of the workflow runs behind the head's failed or cancelled checks",
-        )
+        (tr!("checks.rerun_all"), tr!("checks.rerun_all_hint"))
     };
     Button::new(id.clone())
         .debug_selector(move || id)

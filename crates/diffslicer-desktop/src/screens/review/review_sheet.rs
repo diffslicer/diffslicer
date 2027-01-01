@@ -231,7 +231,7 @@ fn sheet_messages(
     for reply in optimistic {
         let message = SheetMessage {
             key: format!("optimistic-{}", reply.seq),
-            author: "you".to_owned(),
+            author: tr!("common.you").to_owned(),
             avatar_url: None,
             body: reply.body.clone(),
             created_at: None,
@@ -480,7 +480,7 @@ impl Render for ReviewSheetView {
                                 div()
                                     .text_sm()
                                     .text_color(muted)
-                                    .child("This review carries no comments."),
+                                    .child(tr!("review.empty.sheet_comments")),
                             )
                         },
                     )
@@ -629,7 +629,7 @@ fn sheet_author_line(
     let muted = cx.theme().muted_foreground;
     let pending = message.pending.is_some();
     let avatar = if pending {
-        avatar::comment_avatar(snapshot.reviewer_avatar.as_deref(), "you", cx)
+        avatar::comment_avatar(snapshot.reviewer_avatar.as_deref(), tr!("common.you"), cx)
     } else {
         avatar::comment_avatar(message.avatar_url.as_deref(), &message.author, cx)
     };
@@ -637,7 +637,7 @@ fn sheet_author_line(
         div()
             .text_sm()
             .text_color(muted)
-            .child("you")
+            .child(tr!("common.you"))
             .into_any_element()
     } else {
         author_name(
@@ -675,7 +675,12 @@ fn sheet_author_line(
         })
         // The posting stand rides the in-flight replies.
         .when(message.pending == Some(true), |this| {
-            this.child(div().text_xs().text_color(muted).child("posting…"))
+            this.child(
+                div()
+                    .text_xs()
+                    .text_color(muted)
+                    .child(tr!("comments.pending")),
+            )
         })
 }
 
@@ -699,8 +704,8 @@ fn sheet_jump(
             // sheet's ground — the arrow stands white, the icon
             // riding the button's text colour.
             .text_color(gpui_kit::white())
-            .tooltip("Jump to comment")
-            .accessibility_label("Jump to comment")
+            .tooltip(tr!("comments.jump"))
+            .accessibility_label(tr!("comments.jump"))
             .on_click(move |_, window, cx| {
                 // The outer closure is `Fn`: the inner one gets its own
                 // copies per click.
@@ -765,7 +770,7 @@ impl ReviewScreen {
         cx: &mut Context<Self>,
     ) {
         let weak = self.weak_self.clone();
-        let input = cx.new(|cx| CommentInput::new(window, cx, "Write a reply…", weak));
+        let input = cx.new(|cx| CommentInput::new(window, cx, "comments.write_reply", weak));
         input.focus_handle(cx).focus(window, cx);
         self.feedback.open_sheet_reply_draft(database_id, input);
         cx.notify();
@@ -805,7 +810,7 @@ impl ReviewScreen {
         cx: &mut Context<Self>,
     ) {
         let weak = self.weak_self.clone();
-        let input = cx.new(|cx| CommentInput::new(window, cx, "Write a comment…", weak));
+        let input = cx.new(|cx| CommentInput::new(window, cx, "comments.write_comment", weak));
         input.update(cx, |input, cx| {
             input.set_value(body, window, cx);
         });

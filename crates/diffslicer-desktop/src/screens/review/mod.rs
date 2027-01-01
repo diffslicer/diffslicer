@@ -497,15 +497,12 @@ impl ReviewScreen {
                 .update(cx, |_view, window, cx| {
                     // The search filters the chunks — the page's one
                     // searchable list.
-                    let search = cx.new(|cx| {
-                        let mut input = InputState::new(window, cx);
-                        input.set_placeholder("Search chunks…", window, cx);
-                        input
-                    });
+                    let search =
+                        cx.new(|cx| crate::i18n::search_input("review.search", window, cx));
                     let review_body = pull_request.then(|| {
                         let weak = body_weak.clone();
                         cx.new(|cx| {
-                            CommentInput::new(window, cx, "Comment on the review…", Some(weak))
+                            CommentInput::new(window, cx, "review.write_comment", Some(weak))
                         })
                     });
                     (search, review_body)
@@ -3818,9 +3815,8 @@ mod tests {
         cx.update(|window, cx| {
             screen.update(cx, |screen, cx| {
                 let weak = screen.weak_self.clone();
-                screen.review_body = Some(
-                    cx.new(|cx| CommentInput::new(window, cx, "Comment on the review…", weak)),
-                );
+                screen.review_body =
+                    Some(cx.new(|cx| CommentInput::new(window, cx, "review.write_comment", weak)));
             });
         });
         settle(cx);

@@ -159,7 +159,7 @@ fn copied_word(selector: &str, opacity: f32, cx: &App) -> impl IntoElement {
         .py_0p5()
         .px_2()
         .text_xs()
-        .child("Copied!")
+        .child(tr!("common.copied_feedback"))
 }
 
 #[cfg(test)]

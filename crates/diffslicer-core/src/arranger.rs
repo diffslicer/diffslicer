@@ -693,7 +693,8 @@ impl FullHunk {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Chunk {
     Group {
-        title: String,
+        // None marks a hunk left unassigned by the model.
+        title: Option<String>,
         hunks: Vec<HunkId>,
         test_hunks: Vec<HunkId>,
     },
@@ -1305,7 +1306,7 @@ impl DiffArranger {
                 }
             }
             chunks.push(Chunk::Group {
-                title: patch.title,
+                title: Some(patch.title),
                 hunks: members,
                 test_hunks,
             });
@@ -1314,7 +1315,7 @@ impl DiffArranger {
             if !seen.contains(&hunk.id) {
                 issues.push(GroupingIssue::MissingHunk(hunk.id.0));
                 chunks.push(Chunk::Group {
-                    title: "Unassigned changes".to_string(),
+                    title: None,
                     hunks: vec![hunk.id],
                     test_hunks: Vec::new(),
                 });
@@ -1364,7 +1365,11 @@ impl DiffArranger {
     /// filter's sliced views of it, and the hunk ids it carries (and
     /// which of those are test hunks). Mechanical chunks carry no
     /// hunks and take the "Non-code changes" title.
-    pub fn structured(&self, stack: &[Chunk]) -> Vec<crate::splitter::SplitChunk> {
+    pub fn structured(
+        &self,
+        stack: &[Chunk],
+        titles: &crate::PatchTitles,
+    ) -> Vec<crate::splitter::SplitChunk> {
         self.render(stack)
             .into_iter()
             .zip(stack.iter())
@@ -1395,7 +1400,7 @@ impl DiffArranger {
                         )
                     };
                     crate::splitter::SplitChunk {
-                        title: title.clone(),
+                        title: title.as_ref().unwrap_or(&titles.unassigned).clone(),
                         diff,
                         diff_without_tests,
                         diff_only_tests,
@@ -1404,7 +1409,7 @@ impl DiffArranger {
                     }
                 }
                 Chunk::Mechanical { .. } => crate::splitter::SplitChunk {
-                    title: "Non-code changes".to_owned(),
+                    title: titles.non_code.clone(),
                     diff,
                     diff_without_tests: String::new(),
                     diff_only_tests: String::new(),
@@ -1622,7 +1627,7 @@ mod tests {
                 ],
             })
             .unwrap();
-        let chunks = arranger.structured(&stack);
+        let chunks = arranger.structured(&stack, &crate::PatchTitles::default());
 
         // The whole diff carries both code files, every edit marked —
         // two sections for four ids: the shape no positional slice
@@ -2377,7 +2382,7 @@ mod tests {
         // marks it the way a parsed diff would.
         assert_eq!(
             arranger.render(&[Chunk::Group {
-                title: "t".into(),
+                title: Some("t".into()),
                 hunks: vec![HunkId(0)],
                 test_hunks: vec![],
             }]),
@@ -2471,7 +2476,7 @@ mod tests {
         let raw = mega_hunk_diff();
         let arranger = DiffArranger::parse(&raw).unwrap();
         let rendered = arranger.render(&[Chunk::Group {
-            title: "second only".into(),
+            title: Some("second only".into()),
             hunks: vec![HunkId(1)],
             test_hunks: vec![],
         }]);
@@ -2490,7 +2495,7 @@ mod tests {
         // Selecting both clusters reproduces the input exactly.
         assert_eq!(
             arranger.render(&[Chunk::Group {
-                title: "both".into(),
+                title: Some("both".into()),
                 hunks: vec![HunkId(0), HunkId(1)],
                 test_hunks: vec![],
             }]),
@@ -2531,7 +2536,7 @@ mod tests {
         // deleted `c2` leaves no line behind. One section, the
         // file's numbers intact.
         let rendered = arranger.render(&[Chunk::Group {
-            title: "first only".into(),
+            title: Some("first only".into()),
             hunks: vec![HunkId(0)],
             test_hunks: vec![],
         }]);
@@ -2550,7 +2555,7 @@ mod tests {
         // Both clusters: nothing transforms — the full hunk exactly.
         assert_eq!(
             arranger.render(&[Chunk::Group {
-                title: "both".into(),
+                title: Some("both".into()),
                 hunks: vec![HunkId(0), HunkId(1)],
                 test_hunks: vec![],
             }]),
@@ -2590,7 +2595,7 @@ mod tests {
         // starts at old/new line 17 — the file's true numbers past
         // the drop — and the trailing context at 18..=20.
         let rendered = arranger.render(&[Chunk::Group {
-            title: "first and last".into(),
+            title: Some("first and last".into()),
             hunks: vec![HunkId(0), HunkId(2)],
             test_hunks: vec![],
         }]);
@@ -2651,7 +2656,7 @@ mod tests {
         // the regression: the pure-context run before the other
         // cluster used to render as its own change-free `@@` section.
         let rendered = arranger.render(&[Chunk::Group {
-            title: "final line only".into(),
+            title: Some("final line only".into()),
             hunks: vec![HunkId(1)],
             test_hunks: vec![],
         }]);
@@ -2679,7 +2684,7 @@ mod tests {
         // modified content (the `}` without its newline) rides as
         // context, marker and all.
         let rendered = arranger.render(&[Chunk::Group {
-            title: "replacement only".into(),
+            title: Some("replacement only".into()),
             hunks: vec![HunkId(0)],
             test_hunks: vec![],
         }]);
@@ -2700,7 +2705,7 @@ mod tests {
         // Both clusters: nothing transforms — the full hunk exactly.
         assert_eq!(
             arranger.render(&[Chunk::Group {
-                title: "both".into(),
+                title: Some("both".into()),
                 hunks: vec![HunkId(0), HunkId(1)],
                 test_hunks: vec![],
             }]),
@@ -2713,7 +2718,7 @@ mod tests {
         let diff = "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1 +1 @@\n-a\n+b\n@@ -10 +10 @@\n-c\n+d\n";
         let arranger = DiffArranger::parse(diff).unwrap();
         let rendered = arranger.render(&[Chunk::Group {
-            title: "second only".into(),
+            title: Some("second only".into()),
             hunks: vec![HunkId(1)],
             test_hunks: vec![],
         }]);

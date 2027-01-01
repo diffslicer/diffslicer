@@ -1,7 +1,7 @@
 //! UI settings: `settings.json` under
-//! `dirs::cache_dir()/diffslicer-desktop/` — theme, diff view mode, syntax
+//! `dirs::cache_dir()/diffslicer-desktop/` — language, theme, diff view mode, syntax
 //! highlighting, the Tests filter, and line wrapping.
-//! Defaults: system/default theme, Unified, highlighting on, every chunk
+//! Defaults: English, system/default theme, Unified, highlighting on, every chunk
 //! shown, no wrapping.
 
 use std::fs;
@@ -88,6 +88,9 @@ impl TestsFilter {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UiSettings {
+    /// ISO 639-1 id of an embedded language.
+    #[serde(deserialize_with = "deserialize_lang")]
+    pub lang: String,
     /// A gpui-component theme name from the registry; `None` is the
     /// built-in default theme for the current mode.
     pub theme: Option<String>,
@@ -100,9 +103,16 @@ pub struct UiSettings {
     pub wrap: bool,
 }
 
+// An unsupported or malformed preference must not reset unrelated settings.
+fn deserialize_lang<'de, D: serde::Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(crate::i18n::supported(value.as_str().unwrap_or_default()).to_owned())
+}
+
 impl Default for UiSettings {
     fn default() -> Self {
         Self {
+            lang: crate::i18n::DEFAULT.into(),
             theme: None,
             diff_mode: DiffModePref::Unified,
             syntax_highlight: true,
@@ -155,6 +165,20 @@ fn settings_path() -> Option<PathBuf> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn missing_or_unknown_language_keeps_other_preferences() {
+        for raw in [
+            r#"{"wrap":true}"#,
+            r#"{"lang":"unknown","wrap":true}"#,
+            r#"{"lang":5,"wrap":true}"#,
+        ] {
+            let prefs: UiSettings = serde_json::from_str(raw).unwrap();
+            assert!(prefs.wrap);
+            assert_eq!(prefs.lang, "en");
+            assert_eq!(serde_json::to_value(&prefs).unwrap()["lang"], "en");
+        }
+    }
 
     #[test]
     fn defaults_are_unified_and_highlighted() {

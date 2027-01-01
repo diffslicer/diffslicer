@@ -66,15 +66,10 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::Reviews, "Fetching reviews…".to_owned())),
+                bar: Some((Activity::Reviews, tr!("review.fetching").to_owned())),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.feedback.end_reviews_fetch();
-                    crate::app::toast(
-                        screen.weak.as_ref(),
-                        Toast::Error,
-                        "the review worker is gone — restart the app",
-                        cx,
-                    );
+                    crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
                 })),
                 on_outcome: Rc::new(move |screen: &mut Self, outcome, cx| {
                     screen.feedback.end_reviews_fetch();
@@ -100,7 +95,7 @@ impl ReviewScreen {
                             crate::app::toast(
                                 screen.weak.as_ref(),
                                 Toast::Error,
-                                format!("could not load the pull request's reviews: {err}"),
+                                tr!("review.load_failed", err = err),
                                 cx,
                             );
                         }

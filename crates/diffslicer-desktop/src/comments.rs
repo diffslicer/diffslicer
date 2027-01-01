@@ -156,11 +156,19 @@ pub fn lines_content(lines: impl IntoIterator<Item = impl AsRef<str>>) -> String
         .join("\n")
 }
 
-/// A side's name as the clipboard and annotation ids spell it.
+/// A side's stable spelling in storage and annotation ids.
 pub const fn side_name(side: DiffSide) -> &'static str {
     match side {
         DiffSide::Original => "original",
         DiffSide::Modified => "modified",
+    }
+}
+
+/// Localize displayed sides without changing annotation or storage keys.
+pub fn side_label(side: DiffSide) -> &'static str {
+    match side {
+        DiffSide::Original => tr!("comments.original"),
+        DiffSide::Modified => tr!("comments.modified"),
     }
 }
 
@@ -178,7 +186,7 @@ where
                 "{}:{} ({})",
                 comment.path,
                 comment.start,
-                side_name(comment.side)
+                side_label(comment.side)
             )
         } else {
             format!(
@@ -186,7 +194,7 @@ where
                 comment.path,
                 comment.start,
                 comment.end,
-                side_name(comment.side)
+                side_label(comment.side)
             )
         };
         let _ = writeln!(out, "{position}");

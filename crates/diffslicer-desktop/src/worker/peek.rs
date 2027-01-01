@@ -136,7 +136,7 @@ async fn peek(
     character: u32,
 ) -> Result<PeekOutcome, String> {
     let Some(session) = session else {
-        return Err("no project is open".to_owned());
+        return Err(tr!("errors.no_project").to_owned());
     };
     let started = std::time::Instant::now();
     // The checkout the sheets open files at — the same root
@@ -157,7 +157,7 @@ async fn peek(
     let definitions = client
         .go_to_definition(file, position, None)
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(crate::i18n::core_error)?;
     let (mut locations, outside_project) =
         peek_locations(client, definitions, file, line, character);
     // Nothing left to travel to and nothing pointing outside — the
@@ -171,7 +171,7 @@ async fn peek(
         let references = client
             .find_references(file, position, None)
             .await
-            .map_err(|err| err.to_string())?;
+            .map_err(crate::i18n::core_error)?;
         locations = peek_locations(client, references, file, line, character).0;
         PeekKind::References
     } else {
@@ -257,7 +257,7 @@ async fn peek_file(
     path: &std::path::Path,
 ) -> Result<PeekFileOutcome, String> {
     let Some(session) = session else {
-        return Err("no project is open".to_owned());
+        return Err(tr!("errors.no_project").to_owned());
     };
     let root = if target.uses_worktree() {
         &session.worktree
@@ -267,7 +267,7 @@ async fn peek_file(
     let resolved = root.join(path);
     let content = tokio::fs::read(&resolved)
         .await
-        .map_err(|err| format!("cannot read {}: {err}", resolved.display()))?;
+        .map_err(|err| tr!("errors.read", path = resolved.display(), err = err))?;
     Ok(PeekFileOutcome {
         path: path.to_path_buf(),
         content: String::from_utf8_lossy(&content).into_owned(),
@@ -289,7 +289,7 @@ async fn hover(
     character: u32,
 ) -> Result<HoverOutcome, String> {
     let Some(session) = session else {
-        return Err("no project is open".to_owned());
+        return Err(tr!("errors.no_project").to_owned());
     };
     let client = if target.uses_worktree() {
         session.branch.lsp()
@@ -301,7 +301,7 @@ async fn hover(
     let docs = client
         .hover(file, position, None)
         .await
-        .map_err(|err| err.to_string())?;
+        .map_err(crate::i18n::core_error)?;
     // The underline's signal: whether any server answers the spot with
     // a definition. A server that fails contributes nothing — the
     // client warns per server already — and a probe that cannot land

@@ -45,25 +45,25 @@ pub fn tests_dropdown(
         .small()
         .label(current_label(current))
         .child(Icon::new(IconName::ChevronDown).size_3())
-        .tooltip("Which hunks the diff shows")
-        .accessibility_label("Tests filter")
+        .tooltip(tr!("diff.tests_hint"))
+        .accessibility_label(tr!("diff.tests_filter"))
         .dropdown_menu(move |menu, _window, _cx| {
             menu.item(test_item(
-                "With",
+                tr!("diff.with"),
                 TestsFilter::With,
                 current == TestsFilter::With,
                 root.clone(),
                 review.clone(),
             ))
             .item(test_item(
-                "Without",
+                tr!("diff.without"),
                 TestsFilter::Without,
                 current == TestsFilter::Without,
                 root.clone(),
                 review.clone(),
             ))
             .item(test_item(
-                "Only",
+                tr!("diff.only"),
                 TestsFilter::Only,
                 current == TestsFilter::Only,
                 root.clone(),
@@ -90,25 +90,25 @@ pub fn layout_dropdown(
         .small()
         .label(mode_label(current))
         .child(Icon::new(IconName::ChevronDown).size_3())
-        .tooltip("How the diff viewer lays out a chunk")
-        .accessibility_label("Diff layout")
+        .tooltip(tr!("diff.layout_hint"))
+        .accessibility_label(tr!("diff.layout_label"))
         .dropdown_menu(move |menu, _window, _cx| {
             menu.item(layout_item(
-                "Unified",
+                tr!("diff.unified"),
                 DiffModePref::Unified,
                 current == DiffModePref::Unified,
                 root.clone(),
                 review.clone(),
             ))
             .item(layout_item(
-                "Split",
+                tr!("diff.split"),
                 DiffModePref::Split,
                 current == DiffModePref::Split,
                 root.clone(),
                 review.clone(),
             ))
             .item(layout_item(
-                "Dynamic",
+                tr!("diff.dynamic"),
                 DiffModePref::Dynamic,
                 current == DiffModePref::Dynamic,
                 root.clone(),
@@ -131,8 +131,8 @@ pub fn wrap_switch(
     Switch::new("view-wrap-switch")
         .small()
         .checked(current)
-        .accessibility_label("Wrap long diff lines")
-        .tooltip("Wrap long diff lines at the pane width")
+        .accessibility_label(tr!("diff.wrap_label"))
+        .tooltip(tr!("diff.wrap_hint"))
         .on_click(move |checked, _, cx| {
             entity::with_weak(root.as_ref(), cx, |root, cx| {
                 root.set_wrap(*checked, cx);
@@ -145,20 +145,20 @@ pub fn wrap_switch(
 }
 
 /// The Tests filter as the dropdown's label spells it.
-const fn current_label(filter: TestsFilter) -> &'static str {
+fn current_label(filter: TestsFilter) -> &'static str {
     match filter {
-        TestsFilter::With => "With",
-        TestsFilter::Without => "Without",
-        TestsFilter::Only => "Only",
+        TestsFilter::With => tr!("diff.with"),
+        TestsFilter::Without => tr!("diff.without"),
+        TestsFilter::Only => tr!("diff.only"),
     }
 }
 
 /// The layout preference as the dropdown's label spells it.
-const fn mode_label(mode: DiffModePref) -> &'static str {
+fn mode_label(mode: DiffModePref) -> &'static str {
     match mode {
-        DiffModePref::Unified => "Unified",
-        DiffModePref::Split => "Split",
-        DiffModePref::Dynamic => "Dynamic",
+        DiffModePref::Unified => tr!("diff.unified"),
+        DiffModePref::Split => tr!("diff.split"),
+        DiffModePref::Dynamic => tr!("diff.dynamic"),
     }
 }
 
