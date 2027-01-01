@@ -12,7 +12,7 @@ use std::{
     rc::Rc,
 };
 
-use diffslicer_core::{SplitChunk, config::ContextMode, observer::SplitEvent};
+use diffslicer_core::{SplitChunk, config::ContextMode};
 use diffslicer_git_providers::github::{ReviewEvent, ThreadComment};
 
 use gpui_kit::{
@@ -46,7 +46,7 @@ use crate::{
     entity,
     settings::{DiffModePref, TestsFilter, UiSettings},
     ui,
-    worker::{ReviewProgress, ReviewTarget},
+    worker::ReviewTarget,
 };
 
 use super::{
@@ -1905,30 +1905,22 @@ fn regen_context_selector(
         .tooltip(tr!("review.regenerate.context_hint"))
         .accessibility_label(tr!("settings.llm.context"))
         .dropdown_menu(move |menu, _window, _cx| {
-            menu.item(regen_context_item(
-                tr!("diff.minimal"),
-                ContextMode::Minimal,
-                current == ContextMode::Minimal,
-                weak_menu.clone(),
-            ))
-            .item(regen_context_item(
-                tr!("diff.full"),
-                ContextMode::Full,
-                current == ContextMode::Full,
-                weak_menu.clone(),
-            ))
+            [ContextMode::Minimal, ContextMode::Full]
+                .into_iter()
+                .fold(menu, |menu, mode| {
+                    menu.item(regen_context_item(mode, current == mode, weak_menu.clone()))
+                })
         })
 }
 
 /// One context-mode row: checked when it is the standing pick; clicking
 /// switches this split's context mode on the screen.
 fn regen_context_item(
-    label: &'static str,
     mode: ContextMode,
     checked: bool,
     weak: Option<WeakEntity<ReviewScreen>>,
 ) -> PopupMenuItem {
-    PopupMenuItem::new(label)
+    PopupMenuItem::new(context_mode_label(mode))
         .checked(checked)
         .on_click(move |_, _, cx| {
             entity::with_weak(weak.as_ref(), cx, |screen, cx| {
@@ -2352,64 +2344,6 @@ fn span_highlights(screen: &ReviewScreen, cx: &Context<ReviewScreen>) -> Vec<Dif
         highlights.push(jump.clone());
     }
     highlights
-}
-
-/// The status bar's line a dispatch's progress report reads as: the
-/// worker's phase's label, or the split stage's. `None` before the
-/// first report of the dispatch arrives — the bar stands on the
-/// dispatch's first word until then. Crate-visible: the session's
-/// progress drain rides it for the bar — the bar is the source of
-/// truth of what runs.
-pub(super) fn progress_status_line(progress: Option<&ReviewProgress>) -> Option<String> {
-    match progress {
-        None => None,
-        Some(ReviewProgress::ResolvingRefs) => Some(tr!("review.progress.resolving").to_owned()),
-        Some(ReviewProgress::CheckingBase { branch }) => Some(tr!(
-            "review.progress.checking_base",
-            branch = branch,
-            remote = diffslicer_core::git::GITHUB_REMOTE
-        )),
-        Some(ReviewProgress::FetchingPullHead { number }) => {
-            // A `git fetch` off the remote, not a forge API call —
-            // the remote may be GitHub, GitLab, or Gitea.
-            Some(tr!("review.progress.fetching_pr", number = number))
-        }
-        Some(ReviewProgress::EnsuringLanguageServers) => {
-            Some(tr!("review.progress.servers").to_owned())
-        }
-        Some(ReviewProgress::ComputingDiff) => Some(tr!("review.progress.computing").to_owned()),
-        Some(ReviewProgress::CacheHit) => Some(tr!("review.progress.cached").to_owned()),
-        Some(ReviewProgress::CacheMiss) => Some(tr!("review.progress.fresh").to_owned()),
-        Some(ReviewProgress::UpdatingWorktree) => Some(tr!("review.progress.worktree").to_owned()),
-        Some(ReviewProgress::Split(event)) => split_status_line(Some(event)),
-    }
-}
-
-/// The status bar's line a split event reads as: the stage's label, a
-/// counted tick, or the note verbatim.
-fn split_status_line(event: Option<&SplitEvent>) -> Option<String> {
-    match event {
-        None => None,
-        Some(SplitEvent::UpdatingWorktree) => Some(tr!("review.progress.worktree").to_owned()),
-        Some(SplitEvent::GettingDiff) => Some(tr!("review.progress.diff").to_owned()),
-        Some(SplitEvent::ParsingDiff) => Some(tr!("review.progress.parsing").to_owned()),
-        Some(SplitEvent::LSPServerStarted { server, .. }) => {
-            Some(tr!("review.progress.started", server = server))
-        }
-        Some(SplitEvent::LSPWaiting { server }) => {
-            Some(tr!("review.progress.waiting", server = server))
-        }
-        Some(SplitEvent::GettingLSPReferences {
-            processed, total, ..
-        }) => Some(tr!(
-            "review.progress.analyzing",
-            processed = processed,
-            total = total
-        )),
-        Some(SplitEvent::PromptingModel) => Some(tr!("review.progress.asking").to_owned()),
-        Some(SplitEvent::SplitRejected { .. }) => Some(tr!("review.progress.revising").to_owned()),
-        Some(SplitEvent::Completed) => Some(tr!("review.progress.done").to_owned()),
-    }
 }
 
 // ----------------------------------------------------------------------
@@ -3732,110 +3666,6 @@ mod tests {
         assert_eq!(nearest.line(), 12);
         // A file the view does not carry stands nothing.
         assert!(nearest_rendered_line(&files, "other.txt", DiffSide::Modified, 50).is_none());
-    }
-
-    /// The bar's split line reads every split stage: the readiness wait
-    /// names the server it waits for, and no event stands no line.
-    #[test]
-    fn the_split_stages_read_on_the_bar() {
-        assert_eq!(split_status_line(None), None, "no event stands no line");
-        assert_eq!(
-            split_status_line(Some(&SplitEvent::UpdatingWorktree)),
-            Some("Updating the worktree…".to_owned())
-        );
-        assert_eq!(
-            split_status_line(Some(&SplitEvent::GettingDiff)),
-            Some("Getting the diff…".to_owned())
-        );
-        assert_eq!(
-            split_status_line(Some(&SplitEvent::ParsingDiff)),
-            Some("Parsing the diff…".to_owned())
-        );
-        assert_eq!(
-            split_status_line(Some(&SplitEvent::LSPServerStarted {
-                server: "rust-analyzer".to_owned(),
-                root: std::path::PathBuf::default(),
-            })),
-            Some("rust-analyzer started".to_owned())
-        );
-        assert_eq!(
-            split_status_line(Some(&SplitEvent::LSPWaiting {
-                server: "rust-analyzer".to_owned(),
-            })),
-            Some("Waiting for rust-analyzer…".to_owned()),
-            "the readiness wait names the server"
-        );
-        assert_eq!(
-            split_status_line(Some(&SplitEvent::GettingLSPReferences {
-                current: "f.rs".to_owned(),
-                processed: 3,
-                total: 12,
-            })),
-            Some("Analyzing files 3/12".to_owned())
-        );
-        assert_eq!(
-            split_status_line(Some(&SplitEvent::PromptingModel)),
-            Some("Asking the model…".to_owned())
-        );
-        assert_eq!(
-            split_status_line(Some(&SplitEvent::SplitRejected {
-                reason: "the hunks crossed".to_owned()
-            })),
-            Some("Revising the grouping…".to_owned())
-        );
-        assert_eq!(
-            split_status_line(Some(&SplitEvent::Completed)),
-            Some("Done".to_owned())
-        );
-    }
-
-    /// The worker's own phases read on the bar too — the network trips
-    /// ahead of the split name what they wait for, and a split event
-    /// riding through reports its stage verbatim.
-    #[test]
-    fn the_review_phases_read_on_the_bar() {
-        assert_eq!(progress_status_line(None), None, "no report stands no line");
-        assert_eq!(
-            progress_status_line(Some(&ReviewProgress::ResolvingRefs)),
-            Some("Resolving what to review…".to_owned())
-        );
-        assert_eq!(
-            progress_status_line(Some(&ReviewProgress::CheckingBase {
-                branch: "main".to_owned()
-            })),
-            Some("Checking base branch `main` against origin…".to_owned()),
-            "the base check names the branch and the remote"
-        );
-        assert_eq!(
-            progress_status_line(Some(&ReviewProgress::FetchingPullHead { number: 42 })),
-            Some("Fetching pull request #42…".to_owned()),
-            "the head fetch names the pull request"
-        );
-        assert_eq!(
-            progress_status_line(Some(&ReviewProgress::EnsuringLanguageServers)),
-            Some("Checking language servers…".to_owned())
-        );
-        assert_eq!(
-            progress_status_line(Some(&ReviewProgress::ComputingDiff)),
-            Some("Computing the diff…".to_owned())
-        );
-        assert_eq!(
-            progress_status_line(Some(&ReviewProgress::CacheHit)),
-            Some("Serving the stored review…".to_owned())
-        );
-        assert_eq!(
-            progress_status_line(Some(&ReviewProgress::CacheMiss)),
-            Some("No stored split for this diff — reviewing it fresh…".to_owned())
-        );
-        assert_eq!(
-            progress_status_line(Some(&ReviewProgress::UpdatingWorktree)),
-            Some("Updating the worktree…".to_owned())
-        );
-        assert_eq!(
-            progress_status_line(Some(&ReviewProgress::Split(SplitEvent::PromptingModel))),
-            Some("Asking the model…".to_owned()),
-            "the split's own stages ride through"
-        );
     }
 
     /// The details of the single file `patch` describes.

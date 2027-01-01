@@ -66,7 +66,7 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::Reviews, tr!("review.fetching").to_owned())),
+                bar: Some((Activity::Reviews, "review.fetching")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.feedback.end_reviews_fetch();
                     crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);

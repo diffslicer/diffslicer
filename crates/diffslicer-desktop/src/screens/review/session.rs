@@ -391,10 +391,7 @@ impl ReviewScreen {
             worker::Job::StageAll { repo, reply: tx },
             rx,
             dispatch::Crossing {
-                bar: Some((
-                    Activity::StageAll,
-                    tr!("project.staging_changes").to_owned(),
-                )),
+                bar: Some((Activity::StageAll, "project.staging_changes")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.session.end_staging();
                     crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
@@ -484,7 +481,7 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::BaseFetch, tr!("review.fetching_base").to_owned())),
+                bar: Some((Activity::BaseFetch, "review.fetching_base")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.session.end_base_fetch();
                     crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
@@ -558,7 +555,7 @@ impl ReviewScreen {
         activity::acquire(
             self.weak.as_ref(),
             Activity::Split,
-            tr!("review.reviewing"),
+            activity::Status::Label("review.reviewing"),
             cx,
         );
         cx.notify();
@@ -617,8 +614,13 @@ impl ReviewScreen {
                     // bar carries the dispatch's stages.
                     if matches!(event, ReviewProgress::Split(SplitEvent::Completed)) {
                         activity::clear(screen.weak.as_ref(), Activity::Split, cx);
-                    } else if let Some(line) = super::view::progress_status_line(Some(&event)) {
-                        activity::acquire(screen.weak.as_ref(), Activity::Split, &line, cx);
+                    } else {
+                        activity::acquire(
+                            screen.weak.as_ref(),
+                            Activity::Split,
+                            activity::Status::Review(event),
+                            cx,
+                        );
                     }
                     cx.notify();
                     true
@@ -633,7 +635,7 @@ impl ReviewScreen {
 
     /// Drain a dispatch's notice channel into the status bar and
     /// toasts: the language-server auto-download reports its installs
-    /// here — the download under way stands on the bar (`Busy`, no
+    /// here — the download under way stands on the bar (`Downloading`, no
     /// toast), its ending takes the bar's entry down and toasts (errors
     /// stick with the Copy action, infos fade). The root's handle rides
     /// along: a screen that died mid-download still owes the bar its
@@ -648,42 +650,22 @@ impl ReviewScreen {
     ) {
         cx.spawn(async move |this: WeakEntity<Self>, cx| {
             while let Some(notice) = notices.next().await {
-                match this.upgrade() {
-                    Some(screen) => {
-                        screen.update(cx, |screen, cx| match notice {
-                            // Activity under way: the bar carries it —
-                            // no toast, the bar says it.
-                            Notice::Busy(text) => {
-                                activity::acquire(
-                                    screen.weak.as_ref(),
-                                    Activity::LspDownloads,
-                                    &text,
-                                    cx,
-                                );
-                            }
-                            // The install ended: the bar's entry goes,
-                            // and the ending toasts.
-                            notice => {
-                                activity::clear(screen.weak.as_ref(), Activity::LspDownloads, cx);
-                                let (toast, message) = if notice.is_error() {
-                                    (Toast::Error, notice.message())
-                                } else {
-                                    (Toast::Info, notice.message())
-                                };
-                                crate::app::toast(screen.weak.as_ref(), toast, message, cx);
-                            }
-                        });
+                let (toast, message) = match notice {
+                    Notice::Downloading { server } => {
+                        activity::acquire(
+                            weak_root.as_ref(),
+                            Activity::LspDownloads,
+                            activity::Status::Downloading(server),
+                            cx,
+                        );
+                        continue;
                     }
-                    None => {
-                        // The screen is gone: the bar's entry is still
-                        // this notice's to manage — Busy stands it up,
-                        // the ending takes it down.
-                        if let Notice::Busy(text) = &notice {
-                            activity::acquire(weak_root.as_ref(), Activity::LspDownloads, text, cx);
-                        } else {
-                            activity::clear(weak_root.as_ref(), Activity::LspDownloads, cx);
-                        }
-                    }
+                    Notice::Error(message) => (Toast::Error, message),
+                    Notice::Info(message) => (Toast::Info, message),
+                };
+                activity::clear(weak_root.as_ref(), Activity::LspDownloads, cx);
+                if this.upgrade().is_some() {
+                    crate::app::toast(weak_root.as_ref(), toast, message, cx);
                 }
             }
         })

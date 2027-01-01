@@ -76,28 +76,13 @@ const VERSION_PLACEHOLDER: &str = "{version}";
 /// status bar. Errors are the sticky kind; infos fade.
 #[derive(Debug, Clone)]
 pub enum Notice {
-    /// Activity under way — the status bar's text, no toast. The
-    /// screen puts it up until the install ends one way or the other.
-    Busy(String),
+    /// The status bar translates the download message at render time.
+    Downloading { server: String },
     /// Something worth a toast but not worth sticking around for.
     Info(String),
     /// A failure the reviewer should see — copyable, sticky, like every
     /// other error in the app.
     Error(String),
-}
-
-impl Notice {
-    /// Whether this notice is an error.
-    pub const fn is_error(&self) -> bool {
-        matches!(self, Self::Error(_))
-    }
-
-    /// The notice's text.
-    pub fn message(&self) -> &str {
-        match self {
-            Self::Busy(message) | Self::Info(message) | Self::Error(message) => message,
-        }
-    }
 }
 
 // ----------------------------------------------------------------------
@@ -1158,10 +1143,9 @@ async fn ensure_entry(
     }
     // Otherwise install it; the status bar carries the activity while
     // it runs, and the notices channel carries how it ended.
-    let _ = notices.unbounded_send(Notice::Busy(tr!(
-        "download.busy",
-        server = reg_entry.name()
-    )));
+    let _ = notices.unbounded_send(Notice::Downloading {
+        server: reg_entry.name().to_owned(),
+    });
     match install(reg_entry, root).await {
         Ok(placement) => {
             installed.record(reg_entry.name(), reg_entry.version());

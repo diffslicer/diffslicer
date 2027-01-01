@@ -2224,6 +2224,51 @@ mod tests {
         teardown_session(&runtime(), session);
     }
 
+    #[test]
+    fn patch_titles_follow_the_language_only_on_a_fresh_split() {
+        if !crate::testutil::isolated_locale() {
+            return;
+        }
+        let dir = repo_with_feature_blob();
+        let (mut session, _cache_dir) = open_with_cache(dir.path());
+        let target = feature_target();
+        let (progress_tx, mut progress_rx) = fmpsc::unbounded();
+        let (notices_tx, _notices_rx) = fmpsc::unbounded();
+        let rt = runtime();
+
+        for (locale, from_cache, hit, title) in [
+            ("fr", true, false, "Hors code"),
+            ("en", true, true, "Hors code"),
+            ("en", false, false, "Non-code changes"),
+            ("fr", true, true, "Non-code changes"),
+        ] {
+            gpui_kit::component::set_locale(locale);
+            let result = rt
+                .block_on(review(
+                    &mut session,
+                    &target,
+                    None,
+                    None,
+                    from_cache,
+                    progress_tx.clone(),
+                    &notices_tx,
+                ))
+                .expect("binary review");
+            assert_eq!(result.chunks[0].title, title);
+            if !hit {
+                assert_eq!(
+                    session.branch.patch_titles.language.as_deref(),
+                    Some(locale)
+                );
+            }
+            assert_eq!(
+                drain_events(&mut progress_rx).contains(&ReviewProgress::CacheHit),
+                hit
+            );
+        }
+        teardown_session(&rt, session);
+    }
+
     /// A branch review whose content has not moved is served by the
     /// split cache: the first review splits, the second stands on the
     /// stored chunks — no parse, no model, only the servers start —

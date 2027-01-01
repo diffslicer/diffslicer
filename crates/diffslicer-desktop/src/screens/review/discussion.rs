@@ -56,7 +56,7 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::Discussion, tr!("overview.fetching").to_owned())),
+                bar: Some((Activity::Discussion, "overview.fetching")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.feedback.end_discussion_fetch();
                     crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
@@ -159,7 +159,7 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::PostComment, tr!("comments.posting").to_owned())),
+                bar: Some((Activity::PostComment, "comments.posting")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.posting_comment = false;
                     crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);

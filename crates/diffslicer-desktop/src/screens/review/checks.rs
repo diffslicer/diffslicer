@@ -311,7 +311,7 @@ impl ReviewScreen {
             activity::acquire(
                 self.weak.as_ref(),
                 Activity::Checks,
-                tr!("checks.fetching"),
+                activity::Status::Label("checks.fetching"),
                 cx,
             );
         }

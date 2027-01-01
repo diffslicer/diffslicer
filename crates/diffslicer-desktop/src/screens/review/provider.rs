@@ -160,7 +160,7 @@ impl ReviewScreen {
             },
             rx,
             dispatch::Crossing {
-                bar: Some((Activity::Publish, tr!("review.publishing").to_owned())),
+                bar: Some((Activity::Publish, "review.publishing")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.end_publish(cx);
                     crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);

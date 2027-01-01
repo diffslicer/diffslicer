@@ -150,13 +150,13 @@ impl CommentInput {
         weak: Option<WeakEntity<ReviewScreen>>,
     ) -> Self {
         let input = cx.new(|cx| {
-            cx.observe_global_in::<crate::i18n::LanguageChanged>(
+            crate::i18n::observe_language_in(
                 window,
+                cx,
                 move |input: &mut TextareaState, window, cx| {
                     input.set_placeholder(tr!(placeholder), window, cx);
                 },
-            )
-            .detach();
+            );
             TextareaState::new(window, cx).placeholder(tr!(placeholder))
         });
         // The box's wake-up: neither a focus change nor a keystroke on

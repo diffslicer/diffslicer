@@ -7,7 +7,14 @@
 //! config is incomplete, in which case the startup gate holds it in
 //! Settings until it validates.
 
+#[cfg(not(test))]
 rust_i18n::i18n!("locales", fallback = "en");
+#[cfg(test)]
+rust_i18n::i18n!(
+    "locales",
+    fallback = "en",
+    backend = testutil::locale_fixture()
+);
 
 #[macro_use]
 mod i18n;

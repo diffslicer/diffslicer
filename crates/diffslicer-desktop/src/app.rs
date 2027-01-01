@@ -38,7 +38,7 @@ use diffslicer_core::config::DiffslicerConfig;
 use diffslicer_git_providers::github::PullRequestUpdate;
 
 use crate::{
-    activity::{self, Activity},
+    activity::{self, Activity, Status},
     config, entity, hover_card, root_guard,
     screens::{
         project::{ProjectScreen, ProjectTab},
@@ -939,10 +939,7 @@ impl DiffslicerApp {
         // over from the first progress event.
         self.set_entry(
             Activity::OpenProject,
-            Some(&tr!(
-                "project.opening",
-                folder = entity::display_name(&folder)
-            )),
+            Some(Status::Opening(entity::display_name(&folder))),
             cx,
         );
 
@@ -994,7 +991,7 @@ impl DiffslicerApp {
                     if app.generation != generation || app.opening.is_none() {
                         return false;
                     }
-                    app.set_entry(Activity::OpenProject, Some(open_progress_line(&phase)), cx);
+                    app.set_entry(Activity::OpenProject, Some(Status::OpenPhase(phase)), cx);
                     true
                 });
                 if !live {
@@ -1084,7 +1081,11 @@ impl DiffslicerApp {
         // root's own update, and the screen setting it through the
         // root's handle would nest into it.
         if project.update(cx, |project, cx| project.fetch_pull_requests(cx)) {
-            self.set_entry(Activity::PullRequests, Some(tr!("project.fetching")), cx);
+            self.set_entry(
+                Activity::PullRequests,
+                Some(Status::Label("project.fetching")),
+                cx,
+            );
         }
         // The root keeps the page beyond the stack: the sidebar's
         // current-project item navigates back to it even after the
@@ -1137,7 +1138,11 @@ impl DiffslicerApp {
             config: self.config.clone(),
             reply: tx,
         }) {
-            self.set_entry(Activity::Reconfigure, Some(tr!("settings.applying")), cx);
+            self.set_entry(
+                Activity::Reconfigure,
+                Some(Status::Label("settings.applying")),
+                cx,
+            );
             cx.spawn(async move |this: WeakEntity<Self>, cx| {
                 // The rebuild's answer — or the worker's absence — both
                 // end the wait: a dropped reply means the worker went
@@ -1181,7 +1186,11 @@ impl DiffslicerApp {
             return;
         };
         if project.update(cx, |project, cx| project.fetch_pull_requests(cx)) {
-            self.set_entry(Activity::PullRequests, Some(tr!("project.fetching")), cx);
+            self.set_entry(
+                Activity::PullRequests,
+                Some(Status::Label("project.fetching")),
+                cx,
+            );
         }
     }
 
@@ -1945,13 +1954,7 @@ impl Render for DiffslicerApp {
         // per activity, spinner and all; idle, it stands quiet. The
         // bar's left region stands always — the bar's own stand — and
         // the entries ride it while work does.
-        let busy_line = (!self.busy.is_empty()).then(|| {
-            self.busy
-                .iter()
-                .map(|entry| entry.text.as_str())
-                .collect::<Vec<_>>()
-                .join("  ·  ")
-        });
+        let busy_line = self.busy_line();
         let root = root.child(
             StatusBar::new().left(
                 h_flex()
@@ -1997,15 +2000,6 @@ impl Render for DiffslicerApp {
             self.hover_card_region = None;
             root
         }
-    }
-}
-
-/// An open phase as the status bar's line reads it.
-fn open_progress_line(phase: &worker::OpenProgress) -> &'static str {
-    match phase {
-        worker::OpenProgress::ReadingProject => tr!("project.reading"),
-        worker::OpenProgress::MaterializingWorktree => tr!("project.worktree"),
-        worker::OpenProgress::CleaningUpPreviousSession => tr!("project.cleaning"),
     }
 }
 
@@ -3349,7 +3343,11 @@ mod tests {
         // Busy: the entry's text stands on the bar.
         cx.update(|_window, cx| {
             app.update(cx, |app, cx| {
-                app.set_entry(Activity::PullRequests, Some("Fetching pull requests…"), cx);
+                app.set_entry(
+                    Activity::PullRequests,
+                    Some(Status::Label("project.fetching")),
+                    cx,
+                );
             });
         });
         settle(cx);
@@ -3377,7 +3375,7 @@ mod tests {
             app.update(cx, |app, cx| {
                 app.set_entry(
                     Activity::LspDownloads,
-                    Some("Downloading `rust-analyzer`…"),
+                    Some(Status::Downloading("rust-analyzer".into())),
                     cx,
                 );
             });

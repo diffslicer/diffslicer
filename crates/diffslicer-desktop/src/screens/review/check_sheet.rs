@@ -655,7 +655,7 @@ impl CheckSheetView {
         activity::acquire(
             view.app_weak.as_ref(),
             Activity::CheckLogs,
-            tr!("logs.fetching"),
+            activity::Status::Label("logs.fetching"),
             cx,
         );
         view.loading = view.logs.is_none();

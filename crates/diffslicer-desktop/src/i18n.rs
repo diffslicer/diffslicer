@@ -13,20 +13,28 @@ pub struct Language {
 }
 
 pub static LANGUAGES: LazyLock<Vec<Language>> = LazyLock::new(|| {
-    rust_i18n::available_locales!()
+    let backend = crate::_rust_i18n_backend();
+    backend
+        .available_locales()
         .into_iter()
-        .filter_map(|locale| {
-            let id = rust_i18n::t!("id", locale = &locale);
-            let name = rust_i18n::t!("name", locale = &locale);
-            (id == locale && id.len() == 2 && id.bytes().all(|b| b.is_ascii_lowercase())).then(
-                || Language {
-                    id: id.into_owned(),
-                    name: name.into_owned(),
-                },
-            )
-        })
+        .filter_map(|locale| language(backend, &locale))
         .collect()
 });
+
+/// Catalog metadata must come from this locale. The fallback used by
+/// `t!` would otherwise list a nameless language as English.
+fn language(backend: &dyn rust_i18n::Backend, locale: &str) -> Option<Language> {
+    let id = backend.translate(locale, "id")?;
+    let name = backend.translate(locale, "name")?;
+    (id == locale
+        && id.len() == 2
+        && id.bytes().all(|b| b.is_ascii_lowercase())
+        && !name.trim().is_empty())
+    .then(|| Language {
+        id: id.into_owned(),
+        name: name.into_owned(),
+    })
+}
 
 pub fn supported(id: &str) -> &'static str {
     LANGUAGES
@@ -46,15 +54,25 @@ pub fn apply(id: &str, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// The input states belong to GPUI, so keep their subscriptions in
+/// release callbacks instead of leaving global observers behind.
+pub fn observe_language_in<T: 'static>(
+    window: &Window,
+    cx: &mut Context<T>,
+    update: impl FnMut(&mut T, &mut Window, &mut Context<T>) + 'static,
+) {
+    let subscription = cx.observe_global_in::<LanguageChanged>(window, update);
+    cx.on_release(move |_, _| drop(subscription)).detach();
+}
+
 pub fn search_input(
     key: &'static str,
     window: &mut Window,
     cx: &mut Context<InputState>,
 ) -> InputState {
-    cx.observe_global_in::<LanguageChanged>(window, move |input, window, cx| {
+    observe_language_in(window, cx, move |input, window, cx| {
         input.set_placeholder(text(key), window, cx);
-    })
-    .detach();
+    });
     InputState::new(window, cx).placeholder(text(key))
 }
 
@@ -120,7 +138,12 @@ mod tests {
 
     #[test]
     fn catalog_metadata_matches_the_locale_ids() {
-        assert_eq!(LANGUAGES.len(), rust_i18n::available_locales!().len());
+        for locale in rust_i18n::available_locales!() {
+            assert!(
+                LANGUAGES.iter().any(|lang| lang.id == locale),
+                "{locale} must declare a matching two-letter id and a non-empty name"
+            );
+        }
         assert!(
             LANGUAGES
                 .iter()
@@ -131,6 +154,39 @@ mod tests {
             assert_ne!(lang.name, "");
         }
         assert_eq!(supported("unknown"), DEFAULT);
+    }
+
+    #[test]
+    fn a_catalog_cannot_inherit_its_name() {
+        let mut backend = rust_i18n::SimpleBackend::new();
+        backend.add_translations("en".into(), [("name".into(), "English".into())].into());
+        backend.add_translations("fr".into(), [("id".into(), "fr".into())].into());
+        assert!(language(&backend, "fr").is_none());
+        backend.add_translations("fr".into(), [("name".into(), "  ".into())].into());
+        assert!(language(&backend, "fr").is_none());
+    }
+
+    #[gpui_kit::test]
+    fn dropping_an_input_releases_its_language_observer(cx: &mut gpui_kit::TestAppContext) {
+        use gpui_kit::AppContext as _;
+        use std::rc::Rc;
+
+        cx.update(gpui_kit::init);
+        let (_, cx) = cx.add_window_view(InputState::new);
+        let marker = Rc::new(());
+        let input = cx.update(|window, cx| {
+            cx.new(|cx| {
+                let held = marker.clone();
+                observe_language_in(window, cx, move |_, _, _| {
+                    let _ = &held;
+                });
+                InputState::new(window, cx)
+            })
+        });
+        assert_eq!(Rc::strong_count(&marker), 2);
+        // GPUI processes entity releases at the end of an app update.
+        cx.update(|_, _| drop(input));
+        assert_eq!(Rc::strong_count(&marker), 1);
     }
 
     #[test]

@@ -351,7 +351,17 @@ impl ProjectScreen {
                 screen.open_review(target, cx);
             }
         });
-        let mut subs = vec![search_sub, list_sub];
+        // Only the pinned row is filtered by a translated label. Its
+        // selection lives outside ListState's selected index.
+        let language_sub = cx.observe_global::<crate::i18n::LanguageChanged>(|screen, cx| {
+            screen.list.update(cx, |list, _| {
+                let picker = list.delegate_mut();
+                if picker.selection == Some(PickerSelection::Staged) && !picker.staged_visible() {
+                    picker.selection = None;
+                }
+            });
+        });
+        let mut subs = vec![search_sub, list_sub, language_sub];
         if let Some(watcher) = watcher {
             let watcher_sub = cx.subscribe(watcher, |screen, _watcher, ev: &watcher::Event, cx| {
                 screen.on_watch_event(ev, cx);
@@ -478,10 +488,7 @@ impl ProjectScreen {
             worker::Job::StageAll { repo, reply: tx },
             rx,
             dispatch::Crossing {
-                bar: Some((
-                    Activity::StageAll,
-                    tr!("project.staging_changes").to_owned(),
-                )),
+                bar: Some((Activity::StageAll, "project.staging_changes")),
                 on_gone: Some(Rc::new(|screen: &mut Self, cx| {
                     screen.staging = false;
                     crate::app::toast(screen.weak.as_ref(), Toast::Error, tr!("errors.worker"), cx);
@@ -784,10 +791,12 @@ impl ProjectScreen {
     /// review was opened.
     #[allow(clippy::needless_pass_by_ref_mut)]
     pub fn confirm_search(&mut self, cx: &mut Context<Self>) -> bool {
-        let selection = self.list.read(cx).delegate().selection;
-        let target = match selection {
-            Some(PickerSelection::Staged) => Some(ReviewTarget::WorkingTree),
-            Some(PickerSelection::Row(row)) => self.target_at(row, cx),
+        let picker = self.list.read(cx).delegate();
+        let target = match picker.selection {
+            Some(PickerSelection::Staged) => {
+                picker.staged_visible().then_some(ReviewTarget::WorkingTree)
+            }
+            Some(PickerSelection::Row(row)) => picker.target_at(row),
             None => None,
         };
         if let Some(target) = target {
@@ -2386,11 +2395,13 @@ mod tests {
         );
     }
 
-    /// The pinned staged row stands while the tree carries uncommitted
-    /// changes, and falls with them — the same discipline the stage-all
-    /// strip keeps.
-    #[gpui_kit::test]
-    fn the_staged_strip_stands_only_with_uncommitted_changes(cx: &mut gpui_kit::TestAppContext) {
+    fn project_with_staged_changes(
+        cx: &mut gpui_kit::TestAppContext,
+    ) -> (
+        tempfile::TempDir,
+        Entity<ProjectScreen>,
+        &mut gpui_kit::VisualTestContext,
+    ) {
         cx.update(gpui_kit::init);
         let repo = crate::testutil::repo_with_branches();
         let stack = cx.new(|_| NavStackState::new());
@@ -2417,6 +2428,48 @@ mod tests {
                 cx,
             )
         });
+        (repo, screen, cx)
+    }
+
+    #[gpui_kit::test]
+    fn a_language_change_deselects_a_hidden_staged_row(cx: &mut gpui_kit::TestAppContext) {
+        if !crate::testutil::isolated_locale() {
+            return;
+        }
+        let (_repo, screen, cx) = project_with_staged_changes(cx);
+        cx.update(|window, cx| {
+            crate::i18n::apply("en", cx);
+            screen.update(cx, |screen, cx| {
+                screen
+                    .list
+                    .update(cx, |list, cx| list.set_query("staged", window, cx));
+                screen.navigate_search(true, window, cx);
+                let picker = screen.list.read(cx).delegate();
+                assert!(picker.staged_visible());
+                assert_eq!(picker.selection, Some(PickerSelection::Staged));
+            });
+        });
+        cx.update(|_, cx| {
+            crate::i18n::apply("fr", cx);
+            // Enter must be safe even before GPUI delivers LanguageChanged.
+            assert!(!screen.update(cx, ProjectScreen::confirm_search));
+        });
+        settle(cx);
+        screen.update(cx, |screen, cx| {
+            let picker = screen.list.read(cx).delegate();
+            assert_eq!(picker.query, "staged");
+            assert!(!picker.staged_visible());
+            assert_eq!(picker.selection, None);
+            assert!(!screen.confirm_search(cx));
+        });
+    }
+
+    /// The pinned staged row stands while the tree carries uncommitted
+    /// changes, and falls with them — the same discipline the stage-all
+    /// strip keeps.
+    #[gpui_kit::test]
+    fn the_staged_strip_stands_only_with_uncommitted_changes(cx: &mut gpui_kit::TestAppContext) {
+        let (_repo, screen, cx) = project_with_staged_changes(cx);
         settle(cx);
         assert!(
             cx.debug_bounds("staged-strip").is_some(),

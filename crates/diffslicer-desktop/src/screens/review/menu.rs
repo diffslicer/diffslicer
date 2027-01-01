@@ -48,27 +48,16 @@ pub fn tests_dropdown(
         .tooltip(tr!("diff.tests_hint"))
         .accessibility_label(tr!("diff.tests_filter"))
         .dropdown_menu(move |menu, _window, _cx| {
-            menu.item(test_item(
-                tr!("diff.with"),
-                TestsFilter::With,
-                current == TestsFilter::With,
-                root.clone(),
-                review.clone(),
-            ))
-            .item(test_item(
-                tr!("diff.without"),
-                TestsFilter::Without,
-                current == TestsFilter::Without,
-                root.clone(),
-                review.clone(),
-            ))
-            .item(test_item(
-                tr!("diff.only"),
-                TestsFilter::Only,
-                current == TestsFilter::Only,
-                root.clone(),
-                review.clone(),
-            ))
+            [TestsFilter::With, TestsFilter::Without, TestsFilter::Only]
+                .into_iter()
+                .fold(menu, |menu, filter| {
+                    menu.item(test_item(
+                        filter,
+                        current == filter,
+                        root.clone(),
+                        review.clone(),
+                    ))
+                })
         })
 }
 
@@ -93,27 +82,20 @@ pub fn layout_dropdown(
         .tooltip(tr!("diff.layout_hint"))
         .accessibility_label(tr!("diff.layout_label"))
         .dropdown_menu(move |menu, _window, _cx| {
-            menu.item(layout_item(
-                tr!("diff.unified"),
+            [
                 DiffModePref::Unified,
-                current == DiffModePref::Unified,
-                root.clone(),
-                review.clone(),
-            ))
-            .item(layout_item(
-                tr!("diff.split"),
                 DiffModePref::Split,
-                current == DiffModePref::Split,
-                root.clone(),
-                review.clone(),
-            ))
-            .item(layout_item(
-                tr!("diff.dynamic"),
                 DiffModePref::Dynamic,
-                current == DiffModePref::Dynamic,
-                root.clone(),
-                review.clone(),
-            ))
+            ]
+            .into_iter()
+            .fold(menu, |menu, mode| {
+                menu.item(layout_item(
+                    mode,
+                    current == mode,
+                    root.clone(),
+                    review.clone(),
+                ))
+            })
         })
 }
 
@@ -165,13 +147,12 @@ fn mode_label(mode: DiffModePref) -> &'static str {
 /// One Tests-filter row: checked when it is the active filter; clicking
 /// persists the choice globally and applies it to this review.
 fn test_item(
-    label: &'static str,
     filter: TestsFilter,
     checked: bool,
     root: Option<WeakEntity<DiffslicerApp>>,
     review: Option<WeakEntity<ReviewScreen>>,
 ) -> PopupMenuItem {
-    PopupMenuItem::new(label)
+    PopupMenuItem::new(current_label(filter))
         .checked(checked)
         .on_click(move |_, _, cx| {
             entity::with_weak(root.as_ref(), cx, |root, cx| {
@@ -189,13 +170,12 @@ fn test_item(
 /// resolves against the chunk's files as they stand — the style lands on
 /// the spot, not on the next chunk.
 fn layout_item(
-    label: &'static str,
     mode: DiffModePref,
     checked: bool,
     root: Option<WeakEntity<DiffslicerApp>>,
     review: Option<WeakEntity<ReviewScreen>>,
 ) -> PopupMenuItem {
-    PopupMenuItem::new(label)
+    PopupMenuItem::new(mode_label(mode))
         .checked(checked)
         .on_click(move |_, _, cx| {
             entity::with_weak(root.as_ref(), cx, |root, cx| {
