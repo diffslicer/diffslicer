@@ -718,8 +718,7 @@ pub fn review_verdict(reviews: &[PullRequestReview]) -> Option<PullRequestVerdic
     }
 }
 
-/// One inline comment riding a review — anchored at a file and a line
-/// of its diff.
+/// One submitted review comment on a file or a range of its diff.
 ///
 /// The review page's threads carry the pull request's inline feedback:
 /// each thread's comments ride lines, unlike the issue and conversation
@@ -741,9 +740,15 @@ pub struct ReviewThreadComment {
     pub created_at: String,
     /// The repository-relative file path the comment speaks to.
     pub path: String,
-    /// The anchor line on the side the comment rides — `None` when
-    /// the provider reports none (the anchor moved or went out-of-date).
+    /// The last line of the range, absent for file comments and lost anchors.
     pub line: Option<u32>,
+    /// The first line of a multi-line comment on the same side.
+    #[serde(default)]
+    pub start_line: Option<u32>,
+    /// A file comment remains valid without a line. Older caches do not
+    /// distinguish lost anchors, so only export confirmed file comments.
+    #[serde(default)]
+    pub file_level: bool,
     /// The side of the diff the comment rides.
     pub side: ReviewCommentSide,
 }

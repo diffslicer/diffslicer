@@ -1354,6 +1354,50 @@ struct ApiPosition {
     new_line: Option<u32>,
     #[serde(default)]
     old_line: Option<u32>,
+    position_type: Option<String>,
+    line_range: Option<ApiLineRange>,
+}
+
+#[derive(serde::Deserialize)]
+struct ApiLineRange {
+    start: Option<ApiRangeEndpoint>,
+    end: Option<ApiRangeEndpoint>,
+}
+
+#[derive(serde::Deserialize)]
+struct ApiRangeEndpoint {
+    #[serde(rename = "type")]
+    kind: Option<String>,
+    new_line: Option<u32>,
+    old_line: Option<u32>,
+}
+
+impl ApiPosition {
+    /// An unchanged line can carry both numbers. The range's end
+    /// identifies which side the reviewer selected.
+    fn anchor(&self) -> (ReviewCommentSide, Option<u32>) {
+        let end = self
+            .line_range
+            .as_ref()
+            .and_then(|range| range.end.as_ref());
+        let new = end.and_then(|end| end.new_line).or(self.new_line);
+        let old = end.and_then(|end| end.old_line).or(self.old_line);
+        if old.is_some()
+            && (new.is_none() || end.and_then(|end| end.kind.as_deref()) == Some("old"))
+        {
+            (ReviewCommentSide::Original, old)
+        } else {
+            (ReviewCommentSide::Modified, new)
+        }
+    }
+
+    fn start_line(&self, side: ReviewCommentSide) -> Option<u32> {
+        let start = self.line_range.as_ref()?.start.as_ref()?;
+        match side {
+            ReviewCommentSide::Modified => start.new_line,
+            ReviewCommentSide::Original => start.old_line,
+        }
+    }
 }
 
 /// One discussion: the thread's ID and its notes, root first.
@@ -1585,11 +1629,7 @@ fn review_for<'a>(
 /// footing, without the thread's reply nesting.
 fn review_comment_from_note(note: &ApiNote, anchor: &ApiPosition) -> ReviewThreadComment {
     let position = note.position.as_ref().unwrap_or(anchor);
-    let (side, line) = match (position.new_line, position.old_line) {
-        (Some(new_line), _) => (ReviewCommentSide::Modified, Some(new_line)),
-        (None, Some(old_line)) => (ReviewCommentSide::Original, Some(old_line)),
-        (None, None) => (ReviewCommentSide::Modified, None),
-    };
+    let (side, line) = position.anchor();
     ReviewThreadComment {
         id: note.id,
         author: note.author.as_ref().map_or_default(author_login),
@@ -1606,6 +1646,8 @@ fn review_comment_from_note(note: &ApiNote, anchor: &ApiPosition) -> ReviewThrea
             .or_else(|| position.old_path.clone())
             .unwrap_or_default(),
         line,
+        start_line: position.start_line(side),
+        file_level: line.is_none() && position.position_type.as_deref() != Some("text"),
         side,
     }
 }
@@ -1632,11 +1674,7 @@ fn discussion_to_thread(discussion: &ApiDiscussion) -> Option<ReviewThread> {
         .enumerate()
         .map(|(index, note)| {
             let position = note.position.as_ref().unwrap_or(anchor);
-            let (side, line) = match (position.new_line, position.old_line) {
-                (Some(new_line), _) => (ReviewCommentSide::Modified, Some(new_line)),
-                (None, Some(old_line)) => (ReviewCommentSide::Original, Some(old_line)),
-                (None, None) => (ReviewCommentSide::Modified, None),
-            };
+            let (side, line) = position.anchor();
             ThreadComment {
                 database_id: note.id,
                 node_id: note.id.to_string(),
@@ -1839,7 +1877,38 @@ mod tests {
             old_path: Some("src/main.rs".to_owned()),
             new_line,
             old_line,
+            position_type: None,
+            line_range: None,
         }
+    }
+
+    #[test]
+    fn review_ranges_use_the_selected_side_of_both_endpoints() {
+        let positions: Vec<ApiPosition> = serde_json::from_str(
+            r#"[
+                {"new_line": 9, "old_line": 8, "line_range": {
+                    "start": {"old_line": 3, "new_line": 4, "type": "old"},
+                    "end": {"old_line": 8, "new_line": 9, "type": "old"}
+                }},
+                {"new_line": 16, "line_range": {"start": {"new_line": 11}}},
+                {"position_type": "file", "new_path": "f.rs"},
+                {"position_type": "text", "new_path": "f.rs"}
+            ]"#,
+        )
+        .expect("review positions");
+        let note = note(1, "check", None);
+        let comments: Vec<_> = positions
+            .iter()
+            .map(|pos| review_comment_from_note(&note, pos))
+            .collect();
+        assert_eq!(comments[0].side, ReviewCommentSide::Original);
+        assert_eq!(comments[0].start_line, Some(3));
+        assert_eq!(comments[0].line, Some(8));
+        assert_eq!(comments[1].side, ReviewCommentSide::Modified);
+        assert_eq!(comments[1].start_line, Some(11));
+        assert_eq!(comments[1].line, Some(16));
+        assert!(comments[2].file_level);
+        assert!(!comments[3].file_level);
     }
 
     #[test]

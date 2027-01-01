@@ -2764,6 +2764,10 @@ struct ApiReviewThreadComment {
     path: String,
     #[serde(default)]
     line: Option<u32>,
+    start_line: Option<u32>,
+    start_side: Option<String>,
+    original_line: Option<u32>,
+    subject_type: Option<String>,
     /// The side's own spelling — `LEFT` or `RIGHT`.
     #[serde(default)]
     side: Option<String>,
@@ -3504,6 +3508,13 @@ fn to_pull_request_review(api: ApiPullRequestReview) -> PullRequestReview {
 /// through [`review_side`], and the author and the face ride the
 /// entry's user.
 fn to_review_thread_comment(api: ApiReviewThreadComment) -> ReviewThreadComment {
+    let side = review_side(api.side.as_deref());
+    // Older servers omit subject_type. An original line without a
+    // current line is an outdated comment, even if the file still exists.
+    let file_level = match api.subject_type.as_deref() {
+        Some(kind) => kind == "file",
+        None => api.line.is_none() && api.original_line.is_none(),
+    };
     ReviewThreadComment {
         id: api.id,
         author: api
@@ -3522,8 +3533,14 @@ fn to_review_thread_comment(api: ApiReviewThreadComment) -> ReviewThreadComment 
         body: api.body,
         created_at: api.created_at.trim().to_owned(),
         path: api.path.trim().to_owned(),
-        line: api.line,
-        side: review_side(api.side.as_deref()),
+        line: if file_level { None } else { api.line },
+        start_line: api.start_line.filter(|_| {
+            api.start_side
+                .as_deref()
+                .is_none_or(|start| review_side(Some(start)) == side)
+        }),
+        file_level,
+        side,
     }
 }
 
@@ -4033,6 +4050,42 @@ mod tests {
         assert_eq!(comments[2].side, ReviewCommentSide::Modified);
     }
 
+    #[test]
+    fn review_ranges_distinguish_file_comments_from_outdated_lines() {
+        let listed: Vec<ApiReviewThreadComment> = serde_json::from_str(
+            r#"[
+                {"id": 1, "line": 7, "start_line": 4, "side": "LEFT", "start_side": "LEFT"},
+                {"id": 2, "line": null, "subject_type": "file"},
+                {"id": 3, "line": null, "subject_type": "line"},
+                {"id": 4, "line": null, "original_line": 7},
+                {"id": 5, "line": 7, "start_line": 4, "side": "RIGHT", "start_side": "LEFT"}
+            ]"#,
+        )
+        .expect("review comments");
+        let comments: Vec<_> = listed.into_iter().map(to_review_thread_comment).collect();
+        assert_eq!(comments[0].start_line, Some(4));
+        assert_eq!(comments[0].line, Some(7));
+        assert!(comments[1].file_level);
+        assert!(!comments[2].file_level);
+        assert!(!comments[3].file_level);
+        assert_eq!(
+            comments[4].start_line, None,
+            "two sides cannot form a single range"
+        );
+    }
+
+    #[test]
+    fn old_cached_review_comments_still_load() {
+        let comment: ReviewThreadComment = serde_json::from_str(
+            r#"{"id": 1, "author": "octo", "body": "text", "created_at": "",
+                "path": "f.rs", "line": 9, "side": "RIGHT"}"#,
+        )
+        .expect("previous cache format");
+        assert_eq!(comment.line, Some(9));
+        assert_eq!(comment.start_line, None);
+        assert!(!comment.file_level);
+    }
+
     /// The comments group under the reviews they ride, in the order
     /// the list carried them; a comment no review carries — one the
     /// API reports without a review, one whose review the list never
@@ -4497,6 +4550,8 @@ mod tests {
             created_at: String::new(),
             path: String::new(),
             line: None,
+            start_line: None,
+            file_level: false,
             side: ReviewCommentSide::Modified,
         }
     }
@@ -4573,6 +4628,8 @@ mod tests {
                 created_at: "2026-12-02T10:00:00Z".to_owned(),
                 path: "src/main.rs".to_owned(),
                 line: Some(42),
+                start_line: Some(40),
+                file_level: false,
                 side: ReviewCommentSide::Original,
             }],
         }];
