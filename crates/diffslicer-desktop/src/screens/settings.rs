@@ -145,6 +145,7 @@ fn set_form_api_type(form: &mut LlmForm, spelling: String) {
             model: String::new(),
             reasoning,
             temperature: None,
+            max_tokens: None,
         };
         match variant {
             LLMApiType::OpenAI => BackendConfig::OpenAI(config),
@@ -185,6 +186,18 @@ fn form_base_url(form: &LlmForm) -> String {
 fn set_form_base_url(form: &mut LlmForm, val: String) {
     if let Some(api) = form.backend.api_config_mut() {
         api.base_url = val;
+    }
+}
+
+/// The HTTP backends' output-token cap as the number input's f64 — 0 for
+/// "unset", the provider default.
+fn form_max_tokens(form: &LlmForm) -> f64 {
+    max_tokens_as_f64(form.backend.api_config().and_then(|api| api.max_tokens))
+}
+
+fn set_form_max_tokens(form: &mut LlmForm, val: f64) {
+    if let Some(api) = form.backend.api_config_mut() {
+        api.max_tokens = max_tokens_from_f64(val);
     }
 }
 
@@ -1432,6 +1445,22 @@ fn backend_group(
                 .description(tr!("settings.llm.base_url_hint")),
             );
             items.push(
+                SettingItem::new(
+                    tr!("settings.llm.max_tokens"),
+                    llm_number_field(
+                        weak_self,
+                        NumberFieldOptions {
+                            min: 0.0,
+                            max: 1_000_000.0,
+                            step: 1.0,
+                        },
+                        form_max_tokens,
+                        set_form_max_tokens,
+                    ),
+                )
+                .description(tr!("settings.llm.max_tokens_hint")),
+            );
+            items.push(
                 SettingItem::new(tr!("settings.llm.key"), masked_field(api_key))
                     .description(tr!("settings.llm.key_hint")),
             );
@@ -2326,6 +2355,25 @@ const fn rounds_as_f64(rounds: usize) -> f64 {
     rounds as f64
 }
 
+/// The output-token cap as the number input's f64. `None` reads as 0 —
+/// "no cap", the provider default. A cap never comes close to the
+/// precision f64 loses (its mantissa covers 2^53), so the cast is exact
+/// in practice.
+#[allow(clippy::cast_precision_loss)]
+fn max_tokens_as_f64(max_tokens: Option<u64>) -> f64 {
+    max_tokens.map_or(0.0, |tokens| tokens as f64)
+}
+
+/// The number input's f64 back into the output-token cap. The field's
+/// own bounds (`0..=1_000_000`) keep the value in range, so the cast can
+/// neither truncate a meaningful amount nor flip the sign; zero — the
+/// field's floor — stands for "unset", the provider default.
+#[allow(clippy::cast_sign_loss, clippy::cast_possible_truncation)]
+fn max_tokens_from_f64(val: f64) -> Option<u64> {
+    let tokens = val as u64;
+    (tokens > 0).then_some(tokens)
+}
+
 /// The warmup group's Save row: reads the form, writes the config file,
 /// lets the root reload it.
 fn save_warmup_item(weak_self: Option<&WeakEntity<SettingsScreen>>) -> SettingItem {
@@ -2878,6 +2926,32 @@ fn form_dropdown(
     )
 }
 
+/// A number input over one of the LLM form's numeric fields, like the
+/// timeouts and warmup fields but on `screen.llm_form`. The set
+/// notifies — the field reads the value at render time.
+fn llm_number_field(
+    weak_self: Option<&WeakEntity<SettingsScreen>>,
+    options: NumberFieldOptions,
+    read: fn(&LlmForm) -> f64,
+    write: fn(&mut LlmForm, f64),
+) -> SettingField<f64> {
+    let weak_read = weak_self.cloned();
+    let weak_write = weak_self.cloned();
+    SettingField::number_input(
+        options,
+        move |cx: &gpui_kit::App| {
+            entity::read_weak(weak_read.as_ref(), cx, |screen| read(&screen.llm_form))
+                .unwrap_or_default()
+        },
+        move |val: f64, cx: &mut gpui_kit::App| {
+            entity::with_weak(weak_write.as_ref(), cx, |screen, cx| {
+                write(&mut screen.llm_form, val);
+                cx.notify();
+            });
+        },
+    )
+}
+
 /// The input state behind a [`form_text_field`]: the widget and the
 /// subscription feeding keystrokes into the form.
 struct FormInputState {
@@ -3251,6 +3325,17 @@ mod tests {
         assert_eq!(split_cmd("  a   b\tc "), ["a", "b", "c"]);
         assert_eq!(split_list(" rs , rust ,, "), ["rs", "rust"]);
         assert_eq!(split_list(""), Vec::<String>::new());
+    }
+
+    #[test]
+    #[allow(clippy::cast_precision_loss)]
+    fn max_tokens_round_trips_through_the_number_input_with_zero_as_unset() {
+        assert_eq!(max_tokens_as_f64(None), 0.0);
+        assert_eq!(max_tokens_from_f64(0.0), None);
+        for tokens in [1_u64, 4096, 16_384, 1_000_000] {
+            assert_eq!(max_tokens_as_f64(Some(tokens)), tokens as f64);
+            assert_eq!(max_tokens_from_f64(tokens as f64), Some(tokens));
+        }
     }
 
     #[test]
