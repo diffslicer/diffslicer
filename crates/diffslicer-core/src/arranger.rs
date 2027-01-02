@@ -1133,10 +1133,100 @@ impl DiffArranger {
         clusters
     }
 
+    /// Inline connection annotations for every hunk, keyed by hunk id:
+    /// `(depends on #N; referenced by #M; same function as #K;
+    /// shares symbol with #J)`, with empty categories omitted. The
+    /// `depends_on` edges are stored on the referencing hunk;
+    /// `referenced by` is their reverse, and the last two are derived
+    /// from hunks sharing a `func_context` or a symbol name in the
+    /// same file — the same keys `candidates()` clusters on, but
+    /// listed per hunk instead of only through the Candidate header.
+    fn connection_annotations(&self) -> HashMap<HunkId, String> {
+        let mut referenced_by: HashMap<HunkId, Vec<HunkId>> = HashMap::new();
+        for hunk in &self.hunks {
+            for &dep in &hunk.depends_on {
+                if dep != hunk.id {
+                    referenced_by.entry(dep).or_default().push(hunk.id);
+                }
+            }
+        }
+        let mut by_symbol: HashMap<(usize, &str), Vec<HunkId>> = HashMap::new();
+        let mut by_context: HashMap<(usize, &str), Vec<HunkId>> = HashMap::new();
+        for hunk in &self.hunks {
+            for symbol in &hunk.symbols {
+                by_symbol
+                    .entry((hunk.file, symbol.name.as_str()))
+                    .or_default()
+                    .push(hunk.id);
+            }
+            if let Some(context) = &hunk.func_context {
+                by_context
+                    .entry((hunk.file, context.as_str()))
+                    .or_default()
+                    .push(hunk.id);
+            }
+        }
+        let sorted_unique = |mut ids: Vec<HunkId>| {
+            ids.sort_unstable();
+            ids.dedup();
+            ids
+        };
+        let format_ids = |ids: &[HunkId]| {
+            ids.iter()
+                .map(|id| format!("#{}", id.0))
+                .collect::<Vec<_>>()
+                .join(", ")
+        };
+        let mut out = HashMap::new();
+        for hunk in &self.hunks {
+            let mut parts: Vec<String> = Vec::new();
+            let deps: Vec<HunkId> = hunk
+                .depends_on
+                .iter()
+                .copied()
+                .filter(|dep| *dep != hunk.id)
+                .collect();
+            if !deps.is_empty() {
+                parts.push(format!("depends on {}", format_ids(&deps)));
+            }
+            if let Some(rev) = referenced_by.get(&hunk.id) {
+                let rev = sorted_unique(rev.iter().copied().filter(|id| *id != hunk.id).collect());
+                if !rev.is_empty() {
+                    parts.push(format!("referenced by {}", format_ids(&rev)));
+                }
+            }
+            if let Some(context) = &hunk.func_context {
+                let peers = by_context
+                    .get(&(hunk.file, context.as_str()))
+                    .map_or_else(Vec::new, |ids| {
+                        sorted_unique(ids.iter().copied().filter(|id| *id != hunk.id).collect())
+                    });
+                if !peers.is_empty() {
+                    parts.push(format!("same function as {}", format_ids(&peers)));
+                }
+            }
+            let mut peers: Vec<HunkId> = Vec::new();
+            for symbol in &hunk.symbols {
+                if let Some(ids) = by_symbol.get(&(hunk.file, symbol.name.as_str())) {
+                    peers.extend(ids.iter().copied().filter(|id| *id != hunk.id));
+                }
+            }
+            let peers = sorted_unique(peers);
+            if !peers.is_empty() {
+                parts.push(format!("shares symbol with {}", format_ids(&peers)));
+            }
+            if !parts.is_empty() {
+                out.insert(hunk.id, format!("({})", parts.join("; ")));
+            }
+        }
+        out
+    }
+
     pub fn summary(&self, context_mode: ContextMode) -> String {
         use std::fmt::Write as _;
 
         let clusters = self.candidates();
+        let annotations = self.connection_annotations();
         // Mechanical files have no hunks to group; they are listed,
         // not clustered.
         let mechanical = self.mechanical_files();
@@ -1162,16 +1252,28 @@ impl DiffArranger {
                     out.push(' ');
                     out.push_str(ctx);
                 }
+                if !hunk.symbols.is_empty() {
+                    let rendered: Vec<String> = hunk
+                        .symbols
+                        .iter()
+                        .map(|symbol| symbol.render_for(file.kind))
+                        .collect();
+                    let _ = write!(out, " [symbols: {}]", rendered.join(", "));
+                }
+                if context_mode == ContextMode::Minimal {
+                    let _ = write!(
+                        out,
+                        " (+{}/-{})",
+                        hunk.changed_new.len(),
+                        hunk.changed_old.len()
+                    );
+                }
+                if let Some(annotation) = annotations.get(&hunk.id) {
+                    out.push(' ');
+                    out.push_str(annotation);
+                }
                 match context_mode {
                     ContextMode::Minimal => {
-                        if !hunk.symbols.is_empty() {
-                            let rendered: Vec<String> = hunk
-                                .symbols
-                                .iter()
-                                .map(|symbol| symbol.render_for(file.kind))
-                                .collect();
-                            let _ = write!(out, " [symbols: {}]", rendered.join(", "));
-                        }
                         out.push('\n');
                     }
                     ContextMode::Full => {
@@ -2122,6 +2224,66 @@ mod tests {
             text.contains("[symbols: ~function shit, +interface piss, -bare]"),
             "{text}"
         );
+    }
+
+    #[test]
+    fn summary_full_mode_carries_the_symbol_list_too() {
+        let diff = "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n";
+        let mut arranger = DiffArranger::parse(diff).unwrap();
+        arranger.hunks[0].symbols = vec![TouchedSymbol::new(
+            "foo",
+            SymbolChange::Modified,
+            Some(SymbolKind::FUNCTION),
+        )];
+        // Full shows the symbol list on the header line, before the
+        // diff lines, and no Minimal-only change count.
+        let full = arranger.summary(ContextMode::Full);
+        assert!(
+            full.contains("  #0 f.txt:1-2 [symbols: ~function foo]"),
+            "{full}"
+        );
+        assert!(full.contains("-old"), "{full}");
+        assert!(!full.contains("(+1/-1)"), "{full}");
+        // Minimal shows the same symbols plus the change count.
+        let minimal = arranger.summary(ContextMode::Minimal);
+        assert!(
+            minimal.contains("[symbols: ~function foo] (+1/-1)"),
+            "{minimal}"
+        );
+    }
+
+    #[test]
+    fn summary_prints_connection_annotations_in_both_modes() {
+        let diff = "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n@@ -10,2 +10,2 @@\n keep\n-old2\n+new2\n";
+        let mut arranger = DiffArranger::parse(diff).unwrap();
+        assert_eq!(arranger.hunks.len(), 2, "{diff}");
+        arranger.hunks[1].depends_on = vec![HunkId(0)];
+        for hunk in &mut arranger.hunks {
+            hunk.symbols = vec![TouchedSymbol::new(
+                "shared",
+                SymbolChange::Modified,
+                Some(SymbolKind::FUNCTION),
+            )];
+            hunk.func_context = Some("render".to_string());
+        }
+        for mode in [ContextMode::Minimal, ContextMode::Full] {
+            let text = arranger.summary(mode);
+            assert!(
+                text.contains("(depends on #0; same function as #0; shares symbol with #0)"),
+                "{mode:?}: {text}"
+            );
+            assert!(
+                text.contains("(referenced by #1; same function as #1; shares symbol with #1)"),
+                "{mode:?}: {text}"
+            );
+        }
+        // A hunk with no connections gets no parenthesised annotation.
+        let lone = DiffArranger::parse(
+            "diff --git a/f.txt b/f.txt\n--- a/f.txt\n+++ b/f.txt\n@@ -1,2 +1,2 @@\n keep\n-old\n+new\n",
+        )
+        .unwrap();
+        let text = lone.summary(ContextMode::Minimal);
+        assert!(!text.contains("(depends on"), "{text}");
     }
 
     #[test]
