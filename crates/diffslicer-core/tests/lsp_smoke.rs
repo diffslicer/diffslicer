@@ -287,3 +287,54 @@ async fn finds_references_to_a_symbol() {
 
     client.shutdown().await;
 }
+
+/// Nested symbols come back qualified with their ancestor chain — the
+/// client advertises hierarchical document symbols, so rust-analyzer
+/// answers with a tree rather than flat `SymbolInformation[]`.
+#[tokio::test]
+#[ignore = "requires rust-analyzer on PATH"]
+async fn nested_symbols_are_qualified_with_their_parents() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(dir.path().join("src")).unwrap();
+    std::fs::write(
+        dir.path().join("Cargo.toml"),
+        "[package]\nname = \"smoke\"\nversion = \"0.1.0\"\nedition = \"2021\"\n",
+    )
+    .unwrap();
+    let lib_rs = dir.path().join("src/lib.rs");
+    std::fs::write(
+        &lib_rs,
+        "pub struct Foo;\n\nimpl Foo {\n    pub fn bar(&self) {}\n}\n\nmod inner {\n    pub fn baz() {}\n}\n",
+    )
+    .unwrap();
+
+    let mut client = rust_analyzer_client(dir.path());
+    let definitions = client.definitions_in_file(&lib_rs, None).await.unwrap();
+    let names: Vec<&str> = definitions
+        .iter()
+        .filter_map(|d| d.name.as_deref())
+        .collect();
+
+    assert!(
+        names
+            .iter()
+            .any(|name| name.split('.').next_back() == Some("bar") && name.contains('.')),
+        "impl method must be qualified, not bare `bar`: {names:?}"
+    );
+    assert!(
+        names
+            .iter()
+            .any(|name| name.split('.').next_back() == Some("baz") && name.contains('.')),
+        "mod function must be qualified, not bare `baz`: {names:?}"
+    );
+    assert!(
+        !names.contains(&"bar"),
+        "bare leaf names must not survive: {names:?}"
+    );
+    assert!(
+        !names.contains(&"baz"),
+        "bare leaf names must not survive: {names:?}"
+    );
+
+    client.shutdown().await;
+}
