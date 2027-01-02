@@ -167,6 +167,11 @@ pub struct TouchedSymbol {
     /// summary renders it before the name (`~function name`); an
     /// absent or unrecognised kind renders as the bare name.
     pub kind: Option<SymbolKind>,
+    /// 1-based, inclusive definition span, when the symbol came from
+    /// an LSP definition. Only used to drop enclosing symbols (an
+    /// `impl` whose touched method explains the change) at
+    /// enrichment time; rendering never shows it.
+    pub span: Option<(usize, usize)>,
 }
 
 impl TouchedSymbol {
@@ -175,7 +180,13 @@ impl TouchedSymbol {
             name: name.into(),
             change,
             kind,
+            span: None,
         }
+    }
+
+    const fn with_span(mut self, span: (usize, usize)) -> Self {
+        self.span = Some(span);
+        self
     }
 
     /// `~function name`, `+interface name`, or `~name` when the
@@ -202,6 +213,37 @@ impl TouchedSymbol {
             |label| format!("{marker}{label} {}", self.name),
         )
     }
+}
+
+/// Drop every symbol whose span strictly contains another symbol's
+/// span in the same list: the nested symbol already explains the
+/// change, so listing the enclosing `impl`/`class` as well only
+/// duplicates it. Symbols without a span are always kept.
+fn retain_innermost(symbols: &mut Vec<TouchedSymbol>) {
+    let drop: HashSet<usize> = symbols
+        .iter()
+        .enumerate()
+        .filter(|(_, outer)| {
+            let Some(outer_span) = outer.span else {
+                return false;
+            };
+            symbols.iter().any(|inner| {
+                let Some(inner_span) = inner.span else {
+                    return false;
+                };
+                inner_span != outer_span
+                    && outer_span.0 <= inner_span.0
+                    && inner_span.1 <= outer_span.1
+            })
+        })
+        .map(|(index, _)| index)
+        .collect();
+    let mut index = 0usize;
+    symbols.retain(|_| {
+        let keep = !drop.contains(&index);
+        index += 1;
+        keep
+    });
 }
 
 /// Lowercase label for an LSP symbol kind, as shown before the name
@@ -952,11 +994,13 @@ impl DiffArranger {
                 if let Some(change) = hunk.classify_symbol(scan, def)
                     && !hunk.symbols.iter().any(|symbol| symbol.name == *name)
                 {
-                    hunk.symbols
-                        .push(TouchedSymbol::new(name.clone(), change, def.kind));
+                    hunk.symbols.push(
+                        TouchedSymbol::new(name.clone(), change, def.kind).with_span(def.span()),
+                    );
                 }
             }
             hunk.symbols.sort_by(|a, b| a.name.cmp(&b.name));
+            retain_innermost(&mut hunk.symbols);
         }
         // Deleted symbols: defined in the old text, absent from the
         // new file, and their old span is touched by this hunk.
@@ -977,20 +1021,25 @@ impl DiffArranger {
             Ok(old_definitions) => {
                 for (index, scan) in &scans {
                     let hunk = &mut self.hunks[*index];
+                    let mut deleted: Vec<TouchedSymbol> = Vec::new();
                     for def in &old_definitions {
                         let Some(name) = &def.name else { continue };
                         if new_names.contains(name.as_str())
                             || hunk.symbols.iter().any(|s| s.name == *name)
+                            || deleted.iter().any(|s| s.name == *name)
                             || !scan.touches_old_span(def)
                         {
                             continue;
                         }
-                        hunk.symbols.push(TouchedSymbol::new(
-                            name.clone(),
-                            SymbolChange::Deleted,
-                            def.kind,
-                        ));
+                        deleted.push(
+                            TouchedSymbol::new(name.clone(), SymbolChange::Deleted, def.kind)
+                                .with_span(def.span()),
+                        );
                     }
+                    // Old-side spans are in old-file coordinates, so
+                    // only drop enclosing symbols within this batch.
+                    retain_innermost(&mut deleted);
+                    hunk.symbols.extend(deleted);
                     hunk.symbols.sort_by(|a, b| a.name.cmp(&b.name));
                 }
             }
@@ -1134,52 +1183,14 @@ impl DiffArranger {
     }
 
     /// Inline connection annotations for every hunk, keyed by hunk id:
-    /// `(depends on #N; referenced by #M; same function as #K;
-    /// shares symbol with #J)`, with empty categories omitted. The
-    /// `depends_on` edges are stored on the referencing hunk;
-    /// `referenced by` is their reverse, and the last two are derived
-    /// from hunks sharing a `func_context` or a symbol name in the
-    /// same file — the same keys `candidates()` clusters on, but
-    /// listed per hunk instead of only through the Candidate header.
+    /// `(depends on #N, #M)` when the hunk actually references a
+    /// definition in another hunk. Only this direction is shown —
+    /// symmetric links (shared symbol or function) say nothing about
+    /// which hunk builds on which, and Candidate headers already
+    /// convey the grouping.
     fn connection_annotations(&self) -> HashMap<HunkId, String> {
-        let mut referenced_by: HashMap<HunkId, Vec<HunkId>> = HashMap::new();
-        for hunk in &self.hunks {
-            for &dep in &hunk.depends_on {
-                if dep != hunk.id {
-                    referenced_by.entry(dep).or_default().push(hunk.id);
-                }
-            }
-        }
-        let mut by_symbol: HashMap<(usize, &str), Vec<HunkId>> = HashMap::new();
-        let mut by_context: HashMap<(usize, &str), Vec<HunkId>> = HashMap::new();
-        for hunk in &self.hunks {
-            for symbol in &hunk.symbols {
-                by_symbol
-                    .entry((hunk.file, symbol.name.as_str()))
-                    .or_default()
-                    .push(hunk.id);
-            }
-            if let Some(context) = &hunk.func_context {
-                by_context
-                    .entry((hunk.file, context.as_str()))
-                    .or_default()
-                    .push(hunk.id);
-            }
-        }
-        let sorted_unique = |mut ids: Vec<HunkId>| {
-            ids.sort_unstable();
-            ids.dedup();
-            ids
-        };
-        let format_ids = |ids: &[HunkId]| {
-            ids.iter()
-                .map(|id| format!("#{}", id.0))
-                .collect::<Vec<_>>()
-                .join(", ")
-        };
         let mut out = HashMap::new();
         for hunk in &self.hunks {
-            let mut parts: Vec<String> = Vec::new();
             let deps: Vec<HunkId> = hunk
                 .depends_on
                 .iter()
@@ -1187,36 +1198,12 @@ impl DiffArranger {
                 .filter(|dep| *dep != hunk.id)
                 .collect();
             if !deps.is_empty() {
-                parts.push(format!("depends on {}", format_ids(&deps)));
-            }
-            if let Some(rev) = referenced_by.get(&hunk.id) {
-                let rev = sorted_unique(rev.iter().copied().filter(|id| *id != hunk.id).collect());
-                if !rev.is_empty() {
-                    parts.push(format!("referenced by {}", format_ids(&rev)));
-                }
-            }
-            if let Some(context) = &hunk.func_context {
-                let peers = by_context
-                    .get(&(hunk.file, context.as_str()))
-                    .map_or_else(Vec::new, |ids| {
-                        sorted_unique(ids.iter().copied().filter(|id| *id != hunk.id).collect())
-                    });
-                if !peers.is_empty() {
-                    parts.push(format!("same function as {}", format_ids(&peers)));
-                }
-            }
-            let mut peers: Vec<HunkId> = Vec::new();
-            for symbol in &hunk.symbols {
-                if let Some(ids) = by_symbol.get(&(hunk.file, symbol.name.as_str())) {
-                    peers.extend(ids.iter().copied().filter(|id| *id != hunk.id));
-                }
-            }
-            let peers = sorted_unique(peers);
-            if !peers.is_empty() {
-                parts.push(format!("shares symbol with {}", format_ids(&peers)));
-            }
-            if !parts.is_empty() {
-                out.insert(hunk.id, format!("({})", parts.join("; ")));
+                let ids = deps
+                    .iter()
+                    .map(|id| format!("#{}", id.0))
+                    .collect::<Vec<_>>()
+                    .join(", ");
+                out.insert(hunk.id, format!("(depends on {ids})"));
             }
         }
         out
@@ -2212,6 +2199,46 @@ mod tests {
     }
 
     #[test]
+    fn retain_innermost_drops_enclosing_symbols() {
+        let mut symbols = vec![
+            TouchedSymbol::new(
+                "impl DiffArranger",
+                SymbolChange::Modified,
+                Some(SymbolKind::STRUCT),
+            )
+            .with_span((1, 100)),
+            TouchedSymbol::new(
+                "connection_annotations",
+                SymbolChange::Added,
+                Some(SymbolKind::FUNCTION),
+            )
+            .with_span((10, 20)),
+            TouchedSymbol::new(
+                "summary",
+                SymbolChange::Modified,
+                Some(SymbolKind::FUNCTION),
+            )
+            .with_span((30, 40)),
+            // No span: always kept.
+            TouchedSymbol::new("bare", SymbolChange::Modified, None),
+        ];
+        retain_innermost(&mut symbols);
+        let names: Vec<&str> = symbols.iter().map(|s| s.name.as_str()).collect();
+        assert_eq!(names, ["connection_annotations", "summary", "bare"]);
+        // A parent with no touched child survives.
+        let mut alone = vec![
+            TouchedSymbol::new(
+                "impl DiffArranger",
+                SymbolChange::Modified,
+                Some(SymbolKind::STRUCT),
+            )
+            .with_span((1, 100)),
+        ];
+        retain_innermost(&mut alone);
+        assert_eq!(alone.len(), 1);
+    }
+
+    #[test]
     fn summary_renders_symbol_kinds_before_names() {
         let mut arranger = parse_fixture("combined.diff");
         arranger.hunks[0].symbols = vec![
@@ -2268,14 +2295,12 @@ mod tests {
         }
         for mode in [ContextMode::Minimal, ContextMode::Full] {
             let text = arranger.summary(mode);
-            assert!(
-                text.contains("(depends on #0; same function as #0; shares symbol with #0)"),
-                "{mode:?}: {text}"
-            );
-            assert!(
-                text.contains("(referenced by #1; same function as #1; shares symbol with #1)"),
-                "{mode:?}: {text}"
-            );
+            // Only the directional edge is shown, on the dependent
+            // hunk; #0 gets no reverse annotation.
+            assert!(text.contains("(depends on #0)"), "{mode:?}: {text}");
+            assert!(!text.contains("referenced by"), "{mode:?}: {text}");
+            assert!(!text.contains("same function as"), "{mode:?}: {text}");
+            assert!(!text.contains("shares symbol with"), "{mode:?}: {text}");
         }
         // A hunk with no connections gets no parenthesised annotation.
         let lone = DiffArranger::parse(

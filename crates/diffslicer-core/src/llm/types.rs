@@ -17,16 +17,12 @@ shows its diff lines in addition to the symbol list — the changed lines with
 a few lines of context — so you can read what the change does, not only which
 symbols it touches. In minimal mode a hunk shows no diff lines, only a
 `(+N/-M)` count of added and deleted lines.
-A hunk may end with a parenthesised list of connections to other hunks:
-`depends on #N` means this hunk references a definition in #N, so #N must
-come first in the stack; `referenced by #N` is the reverse. `same function
-as #N` and `shares symbol with #N` mean the two hunks touch the same function
-or symbol in the same file. Prefer keeping `same function as` and `shares
-symbol with` hunks in one patch — but split them when they belong to different
-changes. `depends on` constrains order only; it never forces two hunks into
-one patch. A candidate is a suggestion, not a boundary — hunks may move
-between patches. Keep the ones that form one change together; split a
-candidate whose hunks belong to different changes.
+A hunk may end with `(depends on #N, …)`, meaning it references a
+definition in those hunks, so they must come first in the stack. `depends
+on` constrains order only; it never forces two hunks into one patch. A
+candidate is a suggestion, not a boundary — hunks may move between
+patches. Keep the ones that form one change together; split a candidate
+whose hunks belong to different changes.
 
 Group by change, not by area. A patch is one change, never a whole feature
 or module: a candidate spanning many hunks or files usually contains several
