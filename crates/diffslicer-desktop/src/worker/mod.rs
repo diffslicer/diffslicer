@@ -2078,6 +2078,7 @@ mod tests {
                     api_key: SecretString::from("test-key"),
                     model: "test-model".to_owned(),
                     temperature: None,
+                    max_tokens: None,
                 }),
                 context_mode: ContextMode::default(),
             },

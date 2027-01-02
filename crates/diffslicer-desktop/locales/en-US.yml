@@ -111,6 +111,8 @@ settings:
     key_hint: "The credential sent to the endpoint."
     low: "Low"
     max: "Max"
+    max_tokens: "Max tokens"
+    max_tokens_hint: "The output-token cap for completion requests. 0 uses the provider default; Anthropic needs one for model names it does not know, such as a gateway's alias."
     medium: "Medium"
     minimal: "Minimal"
     missing: "the LLM is not configured (missing: %{fields}) — fill them in to continue"

@@ -41,6 +41,10 @@ model = ""
 context_mode = "minimal"
 # Sampling temperature; absent means the provider default.
 # temperature = 0.2
+# Output-token cap; absent means the provider default. Anthropic requires
+# the field: rig fills it in for the Claude models it lists, but a model
+# name it does not know — a gateway's alias — needs this set.
+# max_tokens = 16384
 
 # Forge integration (GitHub, GitLab, and Gitea): the project's open
 # pull / merge requests join its branch picker when diffslicer can

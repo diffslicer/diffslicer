@@ -23,6 +23,9 @@ impl OpenAIProvider {
         if let Some(temp) = config.temperature {
             agent_builder = agent_builder.temperature(temp);
         }
+        if let Some(max_tokens) = config.max_tokens {
+            agent_builder = agent_builder.max_tokens(max_tokens);
+        }
         Self {
             agent: Box::new(agent_builder.build()),
             reasoning: config.reasoning,
@@ -53,6 +56,7 @@ mod tests {
             api_key: SecretString::from("test-key"),
             model: "test-model".to_string(),
             temperature,
+            max_tokens: None,
         }
     }
 
@@ -62,5 +66,12 @@ mod tests {
         for temperature in [None, Some(0.2), Some(0.0)] {
             let _provider = OpenAIProvider::new(&config(temperature));
         }
+    }
+
+    #[test]
+    fn new_builds_an_agent_with_a_configured_max_tokens() {
+        let mut config = config(None);
+        config.max_tokens = Some(4096);
+        let _provider = OpenAIProvider::new(&config);
     }
 }

@@ -340,6 +340,7 @@ mod tests {
                     api_key: SecretString::from("test-key"),
                     model: "test-model".to_string(),
                     temperature: None,
+                    max_tokens: None,
                 }),
                 context_mode: ContextMode::default(),
             },

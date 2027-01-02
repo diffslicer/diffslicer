@@ -142,6 +142,13 @@ pub struct APIConfig {
     pub reasoning: rig::completion::Effort,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f64>,
+    /// The completion request's output-token cap; absent means the
+    /// provider's own default. Anthropic requires the field: rig supplies
+    /// it for the Claude models it lists, but a name it does not know — a
+    /// gateway's alias, a deployment's own — needs this set, or the
+    /// request is refused before it leaves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub max_tokens: Option<u64>,
 }
 
 /// The Muse, signed in with a `ChatGPT` subscription.
@@ -446,6 +453,27 @@ mod tests {
         .unwrap();
         assert_eq!(config.llm.backend.api_type(), LLMApiType::Anthropic);
         assert_eq!(config.llm.backend.api_config().unwrap().temperature, None);
+    }
+
+    #[test]
+    fn max_tokens_is_optional_and_parsed_when_set() {
+        let config: DiffslicerConfig = toml::from_str(SAMPLE).unwrap();
+        assert_eq!(config.llm.backend.api_config().unwrap().max_tokens, None);
+        let config: DiffslicerConfig = toml::from_str(
+            r#"
+            [llm]
+            api_type = "anthropic"
+            reasoning = "low"
+            api_key = "secret"
+            model = "gateway-alias"
+            max_tokens = 16384
+            "#,
+        )
+        .unwrap();
+        assert_eq!(
+            config.llm.backend.api_config().unwrap().max_tokens,
+            Some(16384)
+        );
     }
 
     #[test]
