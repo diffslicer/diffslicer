@@ -766,8 +766,9 @@ pub enum PeekKind {
 /// One location a peek query resolved: a definition or a reference.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PeekLocation {
-    /// Repo-relative path of the file the location lives in — the same
-    /// shape the diff headers name files by.
+    /// Path of the file the location lives in: repo-relative when the
+    /// file stands inside the project — the same shape the diff
+    /// headers name files by — absolute for a definition outside it.
     pub path: PathBuf,
     /// The one-based line in that file, for the picker's `path:line`
     /// row and the sheet's jump target.
@@ -798,9 +799,10 @@ pub struct PeekContext {
 
 /// A peek query's answer: what kind it was, every location it found —
 /// empty when nothing answers — and whether a definition lay outside
-/// the project. An empty answer carrying the flag is the standard-library
-/// case: the symbol is defined somewhere the checkout does not hold, and
-/// the sheet says so rather than searching the project's references.
+/// the project. A definition outside the project rides in [`Self::locations`]
+/// as its absolute path; an empty answer carrying the flag is the case
+/// where the only outside definition was the click's own spot, and the
+/// sheet says so rather than searching the project's references.
 #[derive(Debug, Clone)]
 pub struct PeekOutcome {
     pub kind: PeekKind,

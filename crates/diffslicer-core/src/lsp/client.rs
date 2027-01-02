@@ -969,14 +969,27 @@ impl LSPClient {
     /// (e.g. a `find_references` hit), or `None` when the URI is not a
     /// file under the project.
     pub fn relative_path(&self, uri: &Uri) -> Option<PathBuf> {
-        let decoded = urlencoding::decode(uri.path().as_str()).ok()?;
-        let absolute = PathBuf::from(decoded.as_ref());
+        let absolute = self.absolute_path(uri)?;
         let root = if self.project.is_absolute() {
             self.project.clone()
         } else {
             std::env::current_dir().ok()?.join(&self.project)
         };
         absolute.strip_prefix(&root).ok().map(Path::to_path_buf)
+    }
+
+    /// Absolute filesystem path for a `file://` URI returned by a
+    /// server, or `None` when the URI is not a `file://` URI carrying
+    /// an absolute path. Unlike [`Self::relative_path`] this keeps
+    /// files outside the project — the standard library, a vendored
+    /// dependency — so a definition there can still be opened.
+    pub fn absolute_path(&self, uri: &Uri) -> Option<PathBuf> {
+        if !uri.as_str().starts_with("file://") {
+            return None;
+        }
+        let decoded = urlencoding::decode(uri.path().as_str()).ok()?;
+        let absolute = PathBuf::from(decoded.as_ref());
+        absolute.is_absolute().then_some(absolute)
     }
 
     /// Push `path`'s on-disk text to server `server_id` unless it is
@@ -1490,6 +1503,21 @@ mod tests {
         // Outside the project there is no repo-relative path.
         let uri = file_uri(Path::new("/elsewhere/main.rs")).unwrap();
         assert_eq!(client.relative_path(&uri), None);
+    }
+
+    #[test]
+    fn absolute_path_keeps_file_uris_outside_the_project() {
+        let client = LSPClient::new(HashMap::new(), LspTimeouts::default(), Path::new("/proj"));
+        // A definition in the standard library keeps its absolute path,
+        // percent-decoding intact.
+        let uri = file_uri(Path::new("/usr/lib/python3.11/my lib/uuid.py")).unwrap();
+        assert_eq!(
+            client.absolute_path(&uri),
+            Some(PathBuf::from("/usr/lib/python3.11/my lib/uuid.py"))
+        );
+        // A non-file URI has no filesystem path to open.
+        let uri = Uri::from_str("untitled:Untitled-1").unwrap();
+        assert_eq!(client.absolute_path(&uri), None);
     }
 
     #[test]
