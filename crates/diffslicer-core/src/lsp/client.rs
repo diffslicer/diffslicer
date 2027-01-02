@@ -767,7 +767,7 @@ impl LSPClient {
             .await?;
 
         let mut definitions = Vec::new();
-        flatten_document_symbols(name, &uri, &document_symbols(answer), &mut definitions);
+        flatten_document_symbols(name, &uri, &document_symbols(answer), "", &mut definitions);
         Ok(definitions)
     }
 
@@ -1180,8 +1180,8 @@ fn build_process_config(
 
 /// The symbols a `documentSymbol` answer carries, in the nested
 /// `DocumentSymbol` shape [`flatten_document_symbols`] reads. A server
-/// answers either `DocumentSymbol[]` or — when the client advertised no
-/// hierarchical document symbols, which diffslicer does not — the flat
+/// answers either nested `DocumentSymbol[]` (when it supports the
+/// hierarchy diffslicer advertises) or the flat
 /// `SymbolInformation[]`; the flat ones convert by taking their
 /// location's range as both their ranges. An answer that is neither
 /// carries no symbols.
@@ -1263,22 +1263,32 @@ pub fn file_uri(path: &Path) -> DiffslicerResult<Uri> {
 }
 
 /// Flatten hierarchical `documentSymbol` results into a flat definition list.
+/// Names are qualified with the full ancestor chain (`Parent.child`), using
+/// each server's names verbatim — the separator and any keyword prefixes
+/// are the server's choice, not ours. Flat `SymbolInformation` answers have
+/// no children, so their names stay bare.
 fn flatten_document_symbols(
     server: &str,
     uri: &Uri,
     symbols: &[DocumentSymbol],
+    prefix: &str,
     definitions: &mut Vec<Definition>,
 ) {
     for symbol in symbols {
+        let name = if prefix.is_empty() {
+            symbol.name.clone()
+        } else {
+            format!("{prefix}.{}", symbol.name)
+        };
         definitions.push(Definition {
             server: server.to_string(),
             uri: uri.clone(),
             range: symbol.range,
-            name: Some(symbol.name.clone()),
+            name: Some(name.clone()),
             kind: Some(symbol.kind),
         });
         if let Some(children) = &symbol.children {
-            flatten_document_symbols(server, uri, children, definitions);
+            flatten_document_symbols(server, uri, children, &name, definitions);
         }
     }
 }
@@ -1407,13 +1417,66 @@ mod tests {
         };
 
         let mut definitions = Vec::new();
-        flatten_document_symbols("rust-analyzer", &uri, &[parent], &mut definitions);
+        flatten_document_symbols("rust-analyzer", &uri, &[parent], "", &mut definitions);
 
         assert_eq!(definitions.len(), 2);
         assert_eq!(definitions[0].name.as_deref(), Some("outer"));
         assert_eq!(definitions[0].kind, Some(SymbolKind::STRUCT));
-        assert_eq!(definitions[1].name.as_deref(), Some("inner"));
+        assert_eq!(definitions[1].name.as_deref(), Some("outer.inner"));
         assert_eq!(definitions[1].kind, Some(SymbolKind::METHOD));
+    }
+
+    #[test]
+    #[allow(deprecated)] // `DocumentSymbol::deprecated` is deprecated by the spec but still in the struct.
+    fn flatten_document_symbols_qualifies_the_full_ancestor_chain() {
+        let uri = file_uri(Path::new("/tmp/example.py")).unwrap();
+        let range = Range {
+            start: Position {
+                line: 0,
+                character: 0,
+            },
+            end: Position {
+                line: 0,
+                character: 1,
+            },
+        };
+        let leaf = DocumentSymbol {
+            name: "method".to_string(),
+            detail: None,
+            kind: SymbolKind::METHOD,
+            tags: None,
+            deprecated: None,
+            range,
+            selection_range: range,
+            children: None,
+        };
+        let class = DocumentSymbol {
+            name: "Class".to_string(),
+            detail: None,
+            kind: SymbolKind::CLASS,
+            tags: None,
+            deprecated: None,
+            range,
+            selection_range: range,
+            children: Some(vec![leaf]),
+        };
+        let module = DocumentSymbol {
+            name: "module".to_string(),
+            detail: None,
+            kind: SymbolKind::MODULE,
+            tags: None,
+            deprecated: None,
+            range,
+            selection_range: range,
+            children: Some(vec![class]),
+        };
+        let mut definitions = Vec::new();
+        flatten_document_symbols("test", &uri, &[module], "", &mut definitions);
+        let names: Vec<&str> = definitions
+            .iter()
+            .filter_map(|d| d.name.as_deref())
+            .collect();
+        assert_eq!(names, ["module", "module.Class", "module.Class.method"]);
     }
 
     #[test]
@@ -1713,6 +1776,7 @@ mod tests {
             "rust-analyzer",
             &uri,
             &document_symbols(flat),
+            "",
             &mut definitions,
         );
         assert_eq!(definitions.len(), 1);

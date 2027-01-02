@@ -719,16 +719,23 @@ fn initialize_params(
         "clientInfo": { "name": "diffslicer", "version": env!("CARGO_PKG_VERSION") },
         // Diffslicer asks plain questions and reads plain answers; it acts
         // on no dynamic registration, progress, or edit application.
-        // The one capability it names is the hover's content formats:
-        // the card renders markdown through the app's text view, and
-        // servers that can answer hover richer than plaintext — `ty`
-        // dumps raw signatures behind dashed rules otherwise — answer
-        // what the card reads whole once the client names it.
-        // Markdown first: the card reads it in full.
+        // Two capabilities are named: the hover's content formats, and
+        // hierarchical document symbols. The card renders markdown
+        // through the app's text view, and servers that can answer hover
+        // richer than plaintext — `ty` dumps raw signatures behind
+        // dashed rules otherwise — answer what the card reads whole
+        // once the client names it. Markdown first: the card reads it
+        // in full. Hierarchical symbols matter because without this
+        // advertisement servers answer `documentSymbol` with flat
+        // `SymbolInformation[]`, whose names carry no parent chain to
+        // qualify with.
         "capabilities": {
             "textDocument": {
                 "hover": {
                     "contentFormat": ["markdown", "plaintext"],
+                },
+                "documentSymbol": {
+                    "hierarchicalDocumentSymbolSupport": true,
                 },
             },
         },
@@ -856,13 +863,17 @@ mod tests {
             params["workspaceFolders"][1]["uri"],
             json!("file:///repo/apps/api")
         );
-        // Diffslicer names the one capability it needs — the hover's
-        // content formats, markdown first — and advertises nothing else.
+        // Diffslicer names the two capabilities it needs — the hover's
+        // content formats, markdown first, and hierarchical document
+        // symbols — and advertises nothing else.
         assert_eq!(
             params["capabilities"],
             json!({
                 "textDocument": {
                     "hover": { "contentFormat": ["markdown", "plaintext"] },
+                    "documentSymbol": {
+                        "hierarchicalDocumentSymbolSupport": true,
+                    },
                 },
             })
         );
